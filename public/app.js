@@ -17,6 +17,8 @@ const identityConfirm = $('#identity-confirm');
 const identityConfirmYes = $('#identity-confirm-yes');
 const identityConfirmNo = $('#identity-confirm-no');
 const identityConfirmError = $('#identity-confirm-error');
+const identityDeviceNotice = $('#identity-device-notice');
+const identityDeviceEmail = $('#identity-device-email');
 let pendingParticipant;
 let checkingSession = true;
 const wishForm = $('#wish-form');
@@ -64,6 +66,7 @@ async function api(url, method = 'GET', body) {
   if (!response.ok) {
     const error = new Error(data.error || 'No pudimos completar la acción. Inténtalo de nuevo.');
     error.status = response.status;
+    error.code = data.code;
     throw error;
   }
   return data;
@@ -233,11 +236,25 @@ participantsTrack.addEventListener('keydown', (event) => {
   }
 });
 
+function setIdentityDeviceNotice(show) {
+  $('#identity-confirm-question').hidden = show;
+  $('#identity-device-title').hidden = !show;
+  $('#identity-confirm-warning').textContent = show
+    ? 'Introduce tu correo para continuar desde este dispositivo.'
+    : 'No lo podrás cambiar después.';
+  identityDeviceNotice.hidden = !show;
+  identityDeviceEmail.value = '';
+  identityDeviceEmail.required = show;
+  identityConfirmYes.textContent = show ? 'Continuar' : 'Sí';
+  identityConfirmNo.textContent = show ? 'Volver' : 'No, volver';
+}
+
 confirmParticipant.addEventListener('click', () => {
   updateParticipantSelection();
   const participant = participants[selectedParticipant];
   if (busy || checkingSession || dashboard || !participant || identityConfirm.open) return;
   pendingParticipant = participant;
+  setIdentityDeviceNotice(false);
   $('#identity-confirm-name').textContent = participant.name;
   identityConfirmError.textContent = '';
   identityConfirmError.hidden = true;
@@ -251,6 +268,7 @@ identityConfirm.addEventListener('cancel', (event) => {
 identityConfirm.addEventListener('close', () => {
   if (identityConfirm.open) return;
   pendingParticipant = undefined;
+  setIdentityDeviceNotice(false);
   if (!dashboard) confirmParticipant.focus({ preventScroll: true });
 });
 
@@ -263,19 +281,29 @@ identityConfirm.querySelector('form').addEventListener('submit', async (event) =
   identityConfirmError.hidden = true;
   identityConfirm.setAttribute('aria-busy', 'true');
   announce();
+  // This field is a deterrent only. Clear it; the request carries just a boolean.
+  const acknowledged = !identityDeviceNotice.hidden;
+  identityDeviceEmail.value = '';
   try {
-    const data = await api('/session', 'POST', { participantId: pendingParticipant.id });
+    const data = await api('/session', 'POST', {
+      participantId: pendingParticipant.id,
+      ...(acknowledged ? { acknowledgeDeviceNotice: true } : {})
+    });
     identityConfirm.close();
     showDashboard(data);
   } catch (error) {
-    identityConfirmError.textContent = error.message;
-    identityConfirmError.hidden = false;
+    if (error.code === 'DEVICE_NOTICE') {
+      setIdentityDeviceNotice(true);
+    } else {
+      identityConfirmError.textContent = error.message;
+      identityConfirmError.hidden = false;
+    }
   } finally {
     announceBusy(false);
     identityConfirmYes.disabled = false;
     identityConfirmNo.disabled = false;
     identityConfirm.removeAttribute('aria-busy');
-    if (identityConfirm.open) identityConfirmYes.focus();
+    if (identityConfirm.open) (identityDeviceNotice.hidden ? identityConfirmYes : identityDeviceEmail).focus();
   }
 });
 

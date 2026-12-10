@@ -137,8 +137,12 @@
 
   <dialog class="identity-confirm" id="identity-confirm" aria-labelledby="identity-confirm-title" aria-describedby="identity-confirm-warning">
     <form>
-      <h2 id="identity-confirm-title">¿Estás seguro de que eres <span id="identity-confirm-name"></span>?</h2>
+      <h2 id="identity-confirm-title"><span id="identity-confirm-question">¿Estás seguro de que eres <span id="identity-confirm-name"></span>?</span><span id="identity-device-title" hidden>Este nombre ya fue elegido</span></h2>
       <p id="identity-confirm-warning">No lo podrás cambiar después.</p>
+      <div id="identity-device-notice" hidden>
+        <label for="identity-device-email">Correo electrónico</label>
+        <input id="identity-device-email" type="text" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="160" placeholder="nombre@correo.com">
+      </div>
       <p id="identity-confirm-error" class="identity-confirm-error" role="alert" hidden></p>
       <div class="identity-confirm-actions">
         <button id="identity-confirm-no" type="button" class="text-button" autofocus>No, volver</button>

@@ -63,6 +63,17 @@ export function createStateAccess(store) {
     return token && Object.hasOwn(state.sessions, token) ? state.sessions[token] : null;
   }
 
+  async function claimName(id) {
+    let first = false;
+    await store.update(state => {
+      state.claimedNames ||= {};
+      first = !Object.hasOwn(state.claimedNames, id) && !Object.values(state.sessions).includes(id) &&
+        !state.revealed[id] && !state.wishes[id]?.length;
+      state.claimedNames[id] = true;
+    });
+    return first;
+  }
+
   async function startSession(token, participantId, previousToken) {
     await store.update((state) => {
       if (previousToken) delete state.sessions[previousToken];
@@ -92,5 +103,5 @@ export function createStateAccess(store) {
     return recipientInDraw(state.assignments, id);
   }
 
-  return { readWishes, saveWishes, readSession, closeSession, startSession, recipientOf, reveal };
+  return { readWishes, saveWishes, readSession, closeSession, startSession, claimName, recipientOf, reveal };
 }

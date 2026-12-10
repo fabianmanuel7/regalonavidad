@@ -534,3 +534,12 @@ button { color: inherit; }
 @media (prefers-reduced-motion: no-preference) {
   .gift-alert:not([hidden]) { animation: gift-detail-appear 180ms ease-out both; }
 }
+
+#identity-device-notice { margin-top: 1rem; text-align: left; }
+#identity-device-notice label { display: block; margin-bottom: .35rem; font: 600 .86rem var(--sans); }
+#identity-device-email {
+  display: block; width: 100%; min-height: 44px; padding: .55rem .7rem;
+  border: 1px solid #b8a58b; border-radius: 5px; font: 1rem var(--sans);
+  background: #fffdf6; color: #213d31;
+}
+#identity-device-email:focus-visible { outline: 2px solid var(--berry); outline-offset: 2px; }

@@ -10,7 +10,7 @@ const HOST = '0.0.0.0';
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(path.dirname(fileURLToPath(import.meta.url)), 'data'));
 const DB_FILE = path.join(DATA_DIR, 'secret-santa.json');
 const PUBLIC_DIR = fileURLToPath(new URL('./public', import.meta.url));
-const handleApi = createApi(createFileStore(DB_FILE));
+const handleApi = createApi(createFileStore(DB_FILE), { deviceNotice: true });
 
 async function serveStatic(req, res, pathname) {
   const relative = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');

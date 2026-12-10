@@ -176,7 +176,7 @@ async function participantForSession(store, participants, token) {
   return participantId;
 }
 
-export function createApi(store, { secureCookies = false, giftAlerts, defer = () => {}, participants = PARTICIPANTS, cookieName = COOKIE } = {}) {
+export function createApi(store, { secureCookies = false, giftAlerts, defer = () => {}, participants = PARTICIPANTS, cookieName = COOKIE, deviceNotice = false } = {}) {
   const cookieOptions = `Path=/; HttpOnly; SameSite=Lax${secureCookies ? '; Secure' : ''}`;
   const dataForRequest = store.forRequest ?? (() => createStateAccess(store));
   return async function handleApi(req, res, pathname) {
@@ -192,8 +192,16 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
         if (!participants.some((participant) => participant.id === participantId)) {
           return send(res, 400, { error: 'Elige a una persona de la lista.' });
         }
-        const token = randomBytes(32).toString('hex');
         const previousToken = parseCookies(req)[cookieName];
+        if (deviceNotice) {
+          const knownHere = previousToken && await data.readSession(previousToken) === participantId;
+          if (knownHere) return send(res, 200, await dashboard(data, participants, participantId));
+          const firstChoice = await data.claimName(participantId);
+          if (!firstChoice && body?.acknowledgeDeviceNotice !== true) {
+            return send(res, 409, { code: 'DEVICE_NOTICE', error: 'Este nombre ya fue elegido en otro dispositivo.' });
+          }
+        }
+        const token = randomBytes(32).toString('hex');
         await data.startSession(token, participantId, previousToken);
         return send(res, 200, await dashboard(data, participants, participantId), {
           'set-cookie': `${cookieName}=${token}; ${cookieOptions}; Max-Age=2592000`

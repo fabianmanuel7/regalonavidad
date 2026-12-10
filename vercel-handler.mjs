@@ -37,6 +37,7 @@ export function endpoint(pathname) {
       handleFamily ??= createApi(createBlobStore(FAMILY_STATE_PATH, undefined, participants), {
         participants,
         cookieName: 'santa_family_2026',
+        deviceNotice: true,
         secureCookies: true,
         giftAlerts: createGiftAlerts(FAMILY_STATE_PATH),
         defer: waitUntil

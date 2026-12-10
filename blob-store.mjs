@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
-import { get, put } from '@vercel/blob';
+import { get, list, put } from '@vercel/blob';
 import { hydrateState, requireWishes } from './state-store.mjs';
 import { PARTICIPANTS, recipientInDraw } from './participants.mjs';
 
@@ -8,9 +8,12 @@ const SESSION_LIFETIME_MS = 2_592_000_000;
 const SESSION_TOKEN = /^[0-9a-f]{64}$/;
 const DRAW_READ_DELAYS = [0, 25, 75, 150, 300, 500];
 
-export function createBlobStore(pathname, blob = { get, put }, participants = PARTICIPANTS) {
+export function createBlobStore(pathname, blob = { get, list, put }, participants = PARTICIPANTS) {
   const prefix = pathname.replace(/\.json$/, '') + '-v2';
   const drawPath = `${prefix}/draw.json`;
+  const claimsReadyPath = `${prefix}/name-claims-seeded.json`;
+  const claimPath = (id) => `${prefix}/name-claims/${id}.json`;
+  let initialization;
   const wishPath = (id) => `${prefix}/wishes/${id}.json`;
   const revealPath = (id) => `${prefix}/revealed/${id}.json`;
   const sessionPath = (token) => `${prefix}/sessions/${createHash('sha256').update(token).digest('hex')}.json`;
@@ -29,6 +32,41 @@ export function createBlobStore(pathname, blob = { get, put }, participants = PA
       allowOverwrite,
       contentType: 'application/json'
     });
+  }
+
+  // Only the family edition calls this. Existing session documents contain an
+  // id and expiry, never a raw cookie or a contact address.
+  async function createClaim(id) {
+    const path = claimPath(id);
+    if (await readJson(path)) return false;
+    try {
+      await writeJson(path, { claimed: true }, false);
+      return true;
+    } catch (error) {
+      for (const wait of [0, 25, 75, 200]) {
+        if (wait) await setTimeout(wait);
+        if (await readJson(path)) return false;
+      }
+      throw error;
+    }
+  }
+
+  async function seedClaims() {
+    if (await readJson(claimsReadyPath) || typeof blob.list !== 'function') return;
+    const ids = new Set(participants.map(p => p.id));
+    const seen = new Set();
+    let cursor;
+    do {
+      const page = await blob.list({ prefix: `${prefix}/sessions/`, limit: 100, cursor });
+      for (let i = 0; i < page.blobs.length; i += 8) {
+        const matches = await Promise.all(page.blobs.slice(i, i + 8).map(item => readJson(item.pathname)));
+        for (const session of matches) if (ids.has(session?.participantId)) seen.add(session.participantId);
+      }
+      cursor = page.hasMore ? page.cursor : undefined;
+    } while (cursor && seen.size < ids.size);
+    await Promise.all([...seen].map(createClaim));
+    try { await writeJson(claimsReadyPath, { done: true }, false); }
+    catch (error) { if (!(await readJson(claimsReadyPath))) throw error; }
   }
 
   function forRequest() {
@@ -60,6 +98,16 @@ export function createBlobStore(pathname, blob = { get, put }, participants = PA
       if (!await readSession(token)) return;
       // A tombstone also revokes cookies created by the old implementation.
       await writeJson(sessionPath(token), { participantId: null, expiresAt: 0 }, true);
+    }
+
+    async function claimName(id) {
+      // A temporary list failure shouldn't lock people out of a test draw.
+      await (initialization ??= seedClaims().catch((error) => {
+        initialization = undefined;
+        console.error('No se pudo comprobar las sesiones anteriores:', error.name);
+      }));
+      if (!await createClaim(id)) return false;
+      return !await readRevealed(id) && !(await readWishes(id)).length;
     }
 
     async function startSession(token, participantId, previousToken) {
@@ -118,7 +166,7 @@ export function createBlobStore(pathname, blob = { get, put }, participants = PA
       return recipientInDraw(assignments, id);
     }
 
-    return { readWishes, saveWishes, readSession, closeSession, startSession, recipientOf, giverFor, reveal };
+    return { readWishes, saveWishes, readSession, closeSession, startSession, claimName, recipientOf, giverFor, reveal };
   }
 
   return { forRequest };

@@ -35,6 +35,9 @@ function mockBlob(legacy) {
       return exists ? { statusCode: 200, stream: new Response(text).body } : null;
     },
     async del(name) { contents.delete(name); },
+    async list({ prefix }) {
+      return { blobs: [...contents.keys()].filter(name => name.startsWith(prefix)).map(pathname => ({ pathname })), hasMore: false };
+    },
     async put(name, body, options) {
       assert.equal(options.access, 'private');
       assert.equal(options.addRandomSuffix, false);
@@ -254,4 +257,25 @@ test('Android opt-in uses a private subscription and sends one generic alert aft
   assert.match(calls[0].tag, /^pedido-listo-[0-9a-f]{16}$/);
   assert.deepEqual((await request('POST', '/api/gift-alert', sub, ana, android)).data, { ready: true });
   assert.ok((await request('GET', '/api/dashboard', undefined, ana)).data.recipient.wishes.length);
+});
+
+test('device notice recognizes prior and competing selections without collecting e-mail', async (t) => {
+  const blob = mockBlob();
+  const older = await apiHarness(t, blob);
+  const ana = await older.login('ana');
+  const current = await apiHarness(t, blob, { deviceNotice: true });
+  const stale = await current.request('POST', '/api/session', { participantId: 'ana' });
+  assert.equal(stale.status, 409);
+  assert.equal(stale.data.code, 'DEVICE_NOTICE');
+  assert.equal(stale.cookie, undefined);
+  assert.equal((await current.request('POST', '/api/session', { participantId: 'ana' }, ana)).status, 200);
+  const accepted = await current.request('POST', '/api/session', {
+    participantId: 'ana', acknowledgeDeviceNotice: true, email: 'not-stored@example.invalid'
+  });
+  assert.equal(accepted.status, 200);
+  assert.ok(accepted.cookie);
+  assert.equal((await current.request('GET', '/api/dashboard', undefined, ana)).status, 200);
+  const simultaneous = await Promise.all([1, 2].map(() => current.request('POST', '/api/session', { participantId: 'luis' })));
+  assert.deepEqual(simultaneous.map(r => r.status).sort(), [200, 409]);
+  assert.ok([...blob.contents.values()].every(body => !body.includes('not-stored@example.invalid')));
 });
