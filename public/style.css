@@ -281,10 +281,10 @@ button { color: inherit; }
   filter: drop-shadow(0 1px 2px #261a12);
 }
 .gift-reel[data-state="landed"] .gift-reel-marker { background: none; }
-.gift-reel-card.is-winner .gift-reel-portrait {
+.gift-reel-card:is(.is-winner, .gift-hero-accent) .gift-reel-portrait {
   border-color: #ffe3a6; outline: 1px solid #ffda8d; box-shadow: 0 0 15px #ffd07868;
 }
-.gift-reel-card.is-winner .gift-reel-name { color: #ffe2a7; font-weight: 700; }
+.gift-reel-card:is(.is-winner, .gift-hero-accent) .gift-reel-name { color: #ffe2a7; font-weight: 700; }
 /* A fresh reveal celebrates once; restoring a saved result stays still. */
 .draw-card > .gift-confetti {
   position: absolute; inset: 0; z-index: 5; overflow: hidden; pointer-events: none;
@@ -294,19 +294,33 @@ button { color: inherit; }
   width: var(--piece-w); height: var(--piece-h); border-radius: var(--piece-radius);
   background: var(--piece-color); opacity: 0;
 }
+.draw-card > .gift-hero {
+  display: none; position: absolute; z-index: 6; pointer-events: none; isolation: isolate;
+}
+.gift-hero::before {
+  content: ""; z-index: -1; position: absolute; inset: -5px -5px -2px;
+  border: 1px solid #ffdc8d; border-radius: 13px;
+  background: #17382b; box-shadow: 0 0 20px #ffce7170, 0 10px 22px #06140cb3;
+}
 @media (prefers-reduced-motion: no-preference) {
-  .draw-card.is-celebrating .gift-reel-card.is-winner .gift-reel-portrait {
-    animation: gift-reel-land 620ms cubic-bezier(.22,.85,.36,1) both;
+  .gift-hero-source { visibility: hidden; }
+  .draw-card > .gift-hero {
+    display: block; animation: gift-hero-pop 1000ms cubic-bezier(.22,.79,.3,1) both;
   }
-  .draw-card.is-celebrating { animation: gift-draw-shake 370ms 535ms ease-out both; }
+  .gift-hero::before { animation: gift-hero-frame 1000ms ease both; }
+  .draw-card.is-celebrating { animation: gift-draw-shake 370ms 715ms ease-out both; }
   .gift-confetti i {
     animation: gift-confetti-burst var(--piece-time) var(--piece-delay) both;
   }
 }
-@keyframes gift-reel-land {
-  0%, 100% { transform: scale(1); }
-  38% { transform: scale(1.19); box-shadow: 0 0 24px #ffd78dbb; }
-  72% { transform: scale(.985); }
+@keyframes gift-hero-pop {
+  0%, 100% { transform: translateY(0) scale(1); }
+  41%, 59% { transform: translateY(14px) scale(var(--hero-scale)); }
+  91% { transform: translateY(0) scale(.985); }
+}
+@keyframes gift-hero-frame {
+  0%, 100% { opacity: 0; }
+  28%, 76% { opacity: 1; }
 }
 @keyframes gift-draw-shake {
   0%, 100% { transform: translateX(0); }

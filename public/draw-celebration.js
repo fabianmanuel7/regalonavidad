@@ -6,8 +6,37 @@ export function stopDrawCelebration(panel) {
   if (!effect) return;
   clearTimeout(effect.timer);
   effect.confetti.remove();
+  effect.removeHero();
   panel.classList.remove('is-celebrating');
   active.delete(panel);
+}
+
+function liftWinner(panel, reel, panelBounds) {
+  const winner = reel.querySelector('.gift-reel-card.is-winner');
+  if (!winner) return () => {};
+  const bounds = winner.getBoundingClientRect();
+  const hero = winner.cloneNode(true);
+  hero.classList.replace('is-winner', 'gift-hero-accent');
+  hero.classList.add('gift-hero');
+  hero.setAttribute('aria-hidden', 'true');
+  hero.inert = true;
+  hero.style.left = (bounds.left - panelBounds.left - panel.clientLeft) + 'px';
+  hero.style.top = (bounds.top - panelBounds.top - panel.clientTop) + 'px';
+  hero.style.width = bounds.width + 'px';
+  const shrinkOnNarrowScreens = Math.min(1.95, (panelBounds.width - 28) / Math.max(bounds.width + 10, 1));
+  hero.style.setProperty('--hero-scale', Math.max(1, shrinkOnNarrowScreens));
+  winner.classList.add('gift-hero-source');
+  panel.append(hero);
+  const remove = () => {
+    hero.remove();
+    winner.classList.remove('gift-hero-source');
+    window.removeEventListener('resize', remove);
+  };
+  hero.addEventListener('animationend', (event) => {
+    if (event.target === hero && event.animationName === 'gift-hero-pop') remove();
+  });
+  window.addEventListener('resize', remove, { once: true });
+  return remove;
 }
 
 export function celebrateDraw(panel, reel) {
@@ -45,5 +74,6 @@ export function celebrateDraw(panel, reel) {
   }
   panel.classList.add('is-celebrating');
   panel.append(confetti);
-  active.set(panel, { confetti, timer: setTimeout(() => stopDrawCelebration(panel), 1500) });
+  const removeHero = liftWinner(panel, reel, rect);
+  active.set(panel, { confetti, removeHero, timer: setTimeout(() => stopDrawCelebration(panel), 1500) });
 }
