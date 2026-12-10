@@ -176,7 +176,7 @@ async function participantForSession(store, participants, token) {
   return participantId;
 }
 
-export function createApi(store, { secureCookies = false, giftAlerts, defer = () => {}, participants = PARTICIPANTS, cookieName = COOKIE, deviceNotice = false, drawAssignments } = {}) {
+export function createApi(store, { secureCookies = false, giftAlerts, defer = () => {}, participants = PARTICIPANTS, cookieName = COOKIE, deviceNotice = false, drawAssignments, iphoneReminders } = {}) {
   const cookieOptions = `Path=/; HttpOnly; SameSite=Lax${secureCookies ? '; Secure' : ''}`;
   const dataForRequest = store.forRequest ?? (() => createStateAccess(store));
   return async function handleApi(req, res, pathname) {
@@ -217,6 +217,37 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
       if (req.method === 'GET' && pathname === '/api/dashboard') {
         const participantId = await participantForSession(data, participants, token);
         return send(res, 200, await dashboard(data, participants, participantId));
+      }
+
+      if (pathname === '/api/iphone-reminder' && ['GET', 'POST'].includes(req.method)) {
+        const ua = req.headers['user-agent'] ?? '';
+        const apple = /iPhone|iPad|iPod/.test(ua);
+        const possibleTablet = /Macintosh/.test(ua);
+        if (!iphoneReminders || (!apple && !possibleTablet) ||
+            ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) {
+          return send(res, 404, { error: 'Aviso no disponible.' });
+        }
+        if (!apple) {
+          const tablet = req.method === 'GET'
+            ? new URL(req.url, 'http://localhost').searchParams.get('appleMobile') === '1'
+            : (await readJson(req))?.appleMobile === true;
+          if (!tablet) return send(res, 404, { error: 'Aviso no disponible.' });
+        }
+        const person = await participantForSession(data, participants, token);
+        const result = await iphoneReminders.signup(data, person, { write: req.method === 'POST' });
+        if (result.notRevealed) return send(res, 409, { error: 'Primero gira la ruleta.' });
+        return send(res, 200, result);
+      }
+
+      if (pathname === '/api/iphone-reminders' && ['GET', 'POST'].includes(req.method)) {
+        if (!iphoneReminders?.authorize(req.headers.authorization)) {
+          return send(res, 401, { error: 'No autorizado.' });
+        }
+        if (req.method === 'GET') return send(res, 200, await iphoneReminders.due(data, participants));
+        const result = await iphoneReminders.acknowledge(participants, await readJson(req));
+        if (result.wrongEdition) return send(res, 409, { error: 'Cambió la ronda del sorteo.' });
+        if (result.invalid) return send(res, 400, { error: 'Confirmación inválida.' });
+        return send(res, 200, result);
       }
 
       if (pathname === '/api/gift-alert' && (req.method === 'GET' || req.method === 'POST')) {

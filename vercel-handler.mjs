@@ -1,5 +1,6 @@
 import { waitUntil } from '@vercel/functions';
 import { createGiftAlerts } from './gift-alerts.mjs';
+import { createIphoneReminders } from './iphone-reminders.mjs';
 import { createApi } from './api-handler.mjs';
 import { createBlobStore } from './blob-store.mjs';
 import { createFamilyRoster, FAMILY_STATE_PATH } from './family-roster.mjs';
@@ -48,6 +49,7 @@ export function endpoint(pathname) {
             deviceNotice: true,
             secureCookies: true,
             giftAlerts: createGiftAlerts(configured.statePath),
+            iphoneReminders: createIphoneReminders(configured.statePath),
             drawAssignments: configured.draw,
             defer: waitUntil
           });

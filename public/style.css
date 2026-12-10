@@ -542,6 +542,9 @@ button { color: inherit; }
 .gift-alert .button-light:disabled { opacity: .72; cursor: default; transform: none; }
 .gift-alert p { color: #f4e7c9; font-size: .8rem; margin: .5rem 0 0; }
 .gift-alert p:empty { display: none; }
+.iphone-reminder { max-width: 27rem; padding: .75rem .9rem; background: #ffffff12; border-radius: .75rem; }
+.iphone-reminder #iphone-reminder-description { margin: 0 0 .55rem; line-height: 1.45; }
+.iphone-reminder .button-light:focus-visible { outline: 2px solid #ffebb9; outline-offset: 3px; }
 @media (prefers-reduced-motion: no-preference) {
   .gift-alert:not([hidden]) { animation: gift-detail-appear 180ms ease-out both; }
 }

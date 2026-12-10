@@ -2,6 +2,7 @@ import { openGiftCanvas } from './gift-canvas.js';
 import { mountGiftOptionsDeck } from './gift-options-deck.js';
 import { renderGiftDescription } from './gift-links.js';
 import { createGiftAlert } from './gift-alert.js';
+import { createIphoneReminder } from './iphone-reminder.js';
 import { createGiftPhotoViewer } from './gift-photo-viewer.js';
 import { createGiftReel, portraitSource } from './gift-reel.js';
 import { celebrateDraw, stopDrawCelebration } from './draw-celebration.js';
@@ -53,6 +54,10 @@ let busy = false;
 let editingCanvas = false;
 const giftAlert = createGiftAlert({
   panel: $('#gift-alert'), button: $('#gift-alert-enable'), status: $('#gift-alert-status'),
+  api, refresh: () => refreshRecipient({ force: true })
+});
+const iphoneReminder = createIphoneReminder({
+  panel: $('#iphone-reminder'), button: $('#iphone-reminder-enable'), status: $('#iphone-reminder-status'),
   api, refresh: () => refreshRecipient({ force: true })
 });
 
@@ -614,6 +619,7 @@ function renderRecipientOption() {
   const recipient = dashboard?.recipient;
   const options = recipient?.wishes ?? [];
   giftAlert.render(dashboard?.participant, recipient);
+  iphoneReminder.render(dashboard?.participant, recipient);
   const title = $('#recipient-options-title');
   const copy = options.length === 1 ? 'Esta es su única opción' : 'Estas son sus opciones:';
   title.hidden = options.length === 0;

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { createECDH, randomBytes } from 'node:crypto';
+import { createECDH, createHash, randomBytes } from 'node:crypto';
 import webPush from 'web-push';
 import { createGiftAlerts } from '../gift-alerts.mjs';
+import { createIphoneReminders } from '../iphone-reminders.mjs';
 import test from 'node:test';
 import { once } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
@@ -64,7 +65,7 @@ async function apiHarness(t, blob, options = {}) {
   // in-process queue or cache to accidentally serialize the race.
   const handlers = IDS.map(() => createApi(createBlobStore(stateKey, blob), { secureCookies: true, ...options }));
   let count = 0;
-  const server = http.createServer((req, res) => handlers[count++ % handlers.length](req, res, req.url));
+  const server = http.createServer((req, res) => handlers[count++ % handlers.length](req, res, new URL(req.url, 'http://localhost').pathname));
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(async () => {
@@ -278,4 +279,34 @@ test('device notice recognizes prior and competing selections without collecting
   const simultaneous = await Promise.all([1, 2].map(() => current.request('POST', '/api/session', { participantId: 'luis' })));
   assert.deepEqual(simultaneous.map(r => r.status).sort(), [200, 409]);
   assert.ok([...blob.contents.values()].every(body => !body.includes('not-stored@example.invalid')));
+});
+
+test('iPhone reminder queues only the person to contact after the matched wish is published', async (t) => {
+  const blob = mockBlob({ assignments: { ana: 'luis', luis: 'ana' }, revealed: { ana: true } });
+  const known = 'A'.repeat(43);
+  const monitor = { authorization: 'Bearer ' + known };
+  const digest = createHash('sha256').update(known).digest('hex');
+  const iphoneReminders = createIphoneReminders(stateKey, { blob, digest });
+  const { request, login } = await apiHarness(t, blob, { iphoneReminders });
+  const a = await login('ana'), b = await login('luis');
+  const ios = { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)', 'sec-fetch-site': 'same-origin' };
+  const android = { 'user-agent': 'Mozilla/5.0 Android', 'sec-fetch-site': 'same-origin' };
+  const tablet = { 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)', 'sec-fetch-site': 'same-origin' };
+  assert.equal((await request('GET', '/api/iphone-reminders')).status, 401);
+  assert.equal((await request('GET', '/api/iphone-reminder', undefined, a, android)).status, 404);
+  assert.equal((await request('GET', '/api/iphone-reminder', undefined, a, tablet)).status, 404);
+  assert.equal((await request('GET', '/api/iphone-reminder', undefined, null, ios)).status, 401);
+  assert.equal((await request('POST', '/api/iphone-reminder', undefined, b, ios)).status, 409);
+  assert.deepEqual((await request('GET', '/api/iphone-reminder?appleMobile=1', undefined, a, tablet)).data, {registered:false});
+  assert.deepEqual((await request('POST', '/api/iphone-reminder', undefined, a, ios)).data, {registered:true});
+  assert.deepEqual((await request('GET', '/api/iphone-reminder', undefined, a, ios)).data, {registered:true});
+  assert.deepEqual((await request('GET', '/api/iphone-reminders', undefined, undefined, monitor)).data.people, []);
+  assert.equal((await request('PUT', '/api/wishes', { wishes: [{ text: 'No exponer' }] }, b)).status, 200);
+  assert.deepEqual((await request('POST', '/api/iphone-reminder', undefined, a, ios)).data, {ready:true});
+  const { data: due } = await request('GET', '/api/iphone-reminders', undefined, undefined, monitor);
+  assert.deepEqual(due.people, [{id:'ana',name:'Ana'}]);
+  assert.doesNotMatch(JSON.stringify(due),/Luis|luis|No exponer/);
+  assert.equal((await request('POST', '/api/iphone-reminders', {edition:'stale',ids:['ana']},undefined,monitor)).status,409);
+  assert.deepEqual((await request('POST', '/api/iphone-reminders', {edition:due.edition,ids:['ana']},undefined,monitor)).data,{acknowledged:1});
+  assert.deepEqual((await request('GET', '/api/iphone-reminders', undefined, undefined, monitor)).data.people, []);
 });
