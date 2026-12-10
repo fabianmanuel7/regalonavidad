@@ -1,13 +1,9 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { createStateAccess } from './state-store.mjs';
+import { PARTICIPANTS } from './participants.mjs';
 
 const WISH_LIMIT = 1_900_000;
 const COOKIE = 'santa_session';
-const PARTICIPANTS = [
-  { id: 'ana', name: 'Ana' }, { id: 'luis', name: 'Luis' },
-  { id: 'sofia', name: 'Sofía' }, { id: 'diego', name: 'Diego' },
-  { id: 'carmen', name: 'Carmen' }, { id: 'mateo', name: 'Mateo' },
-];
 
 function send(res, status, data, headers = {}) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });

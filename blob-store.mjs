@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { setTimeout } from 'node:timers/promises';
 import { get, put } from '@vercel/blob';
 import { hydrateState, requireWishes } from './state-store.mjs';
+import { recipientInDraw } from './participants.mjs';
 
 const SESSION_LIFETIME_MS = 2_592_000_000;
 const SESSION_TOKEN = /^[0-9a-f]{64}$/;
@@ -100,15 +101,15 @@ export function createBlobStore(pathname, blob = { get, put }) {
 
     async function recipientOf(id) {
       if (!await readRevealed(id)) return null;
-      return (await readAssignments())?.[id] || null;
+      return recipientInDraw(await readAssignments(), id);
     }
 
     async function reveal(id, makeAssignments) {
-      if (await readRevealed(id)) return (await readAssignments())?.[id] || null;
+      if (await readRevealed(id)) return recipientInDraw(await readAssignments(), id);
       requireWishes(await readWishes(id));
       const assignments = await ensureAssignments(makeAssignments);
       await writeJson(revealPath(id), { revealed: true }, true);
-      return assignments[id];
+      return recipientInDraw(assignments, id);
     }
 
     return { readWishes, saveWishes, readSession, closeSession, startSession, recipientOf, reveal };

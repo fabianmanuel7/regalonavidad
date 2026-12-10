@@ -22,4 +22,4 @@ La app escucha en `http://localhost:3000`. Puedes cambiar el puerto con `PORT` y
 
 El sitio usa archivos estáticos y cinco funciones Node.js. Vercel Blob guarda el sorteo, las sesiones y los pedidos, incluidas las capas editables, las fotos y las notas de voz. La app compacta las imágenes de pedidos grandes y limita cada pedido a 1,9 MB para que las respuestas con dos pedidos también quepan en las funciones de Vercel. El despliegue empieza con un sorteo nuevo.
 
-Los seis nombres de prueba se pueden seleccionar sin contraseña. Si vas a usar datos reales con un enlace público, configura acceso por invitación antes de compartirlo.
+Los ocho nombres de prueba se pueden seleccionar sin contraseña. Si vas a usar datos reales con un enlace público, configura acceso por invitación antes de compartirlo.

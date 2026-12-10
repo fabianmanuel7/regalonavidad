@@ -7,7 +7,7 @@ import { createApi } from '../api-handler.mjs';
 import { createBlobStore } from '../blob-store.mjs';
 import { blobStatePath } from '../vercel-handler.mjs';
 
-const IDS = ['ana', 'luis', 'sofia', 'diego', 'carmen', 'mateo'];
+const IDS = ['ana', 'luis', 'sofia', 'diego', 'carmen', 'mateo', 'nellvis', 'pedro'];
 const stateKey = 'events/preview/state.json';
 const drawKey = 'events/preview/state-v2/draw.json';
 
@@ -81,7 +81,7 @@ async function apiHarness(t, blob) {
   return { request, login };
 }
 
-test('six simultaneous saves and reveals share one assignment without losing anyone’s options', async (t) => {
+test('eight simultaneous saves and reveals share one assignment without losing anyone’s options', async (t) => {
   const blob = mockBlob();
   const { request, login } = await apiHarness(t, blob);
   const cookies = await Promise.all(IDS.map(id => login(id)));
@@ -186,4 +186,28 @@ test('production storage path stays stable and preview deployment paths are isol
   assert.notEqual(blobStatePath({ VERCEL_ENV: 'preview', VERCEL_URL: first }), blobStatePath({ VERCEL_ENV: 'preview', VERCEL_URL: second }));
   assert.equal(blobStatePath({ VERCEL_ENV: 'preview', VERCEL_URL: '../production' }), 'regalonavidad/preview/state.json');
   assert.equal(blobStatePath({}), 'regalonavidad/preview/state.json');
+});
+
+
+test('new test profiles can join a saved six-person draw without changing it', async (t) => {
+  const assignments = { ana: 'mateo', mateo: 'carmen', carmen: 'luis', luis: 'diego', diego: 'sofia', sofia: 'ana' };
+  const saved = JSON.stringify({ assignments });
+  const blob = mockBlob();
+  blob.contents.set(drawKey, saved);
+  const { request, login } = await apiHarness(t, blob);
+  const people = await request('GET', '/api/participants');
+  assert.equal(people.data.participants.length, 8);
+  assert.deepEqual(people.data.participants.slice(-2), [{ id: 'nellvis', name: 'Nellvis' }, { id: 'pedro', name: 'Pedro' }]);
+  const ids = ['nellvis', 'pedro', 'ana'];
+  const cookies = await Promise.all(ids.map(loginId => login(loginId)));
+  const before = await Promise.all(cookies.map(cookie => request('GET', '/api/dashboard', undefined, cookie)));
+  assert.ok(before.every(({ data }) => data.recipient === null));
+  await Promise.all(cookies.map((cookie, i) => request('PUT', '/api/wishes', { wishes: [{ text: 'Pedido ' + ids[i] }] }, cookie)));
+  const reveals = await Promise.all(cookies.map(cookie => request('POST', '/api/reveal', undefined, cookie)));
+  const recipients = ['pedro', 'nellvis', assignments.ana];
+  assert.deepEqual(reveals.map(({ data }) => data.recipient.id), recipients);
+  const revisited = await Promise.all(cookies.map(cookie => request('GET', '/api/dashboard', undefined, cookie)));
+  assert.deepEqual(revisited.map(({ data }) => data.recipient.id), recipients);
+  assert.equal(blob.contents.get(drawKey), saved);
+  assert.ok(!blob.writes.includes(drawKey));
 });

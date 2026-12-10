@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import path from 'node:path';
+import { recipientInDraw } from './participants.mjs';
 
 export function hydrateState(saved = {}) {
   return { wishes: {}, assignments: null, sessions: {}, revealed: {}, ...saved };
@@ -75,12 +76,12 @@ export function createStateAccess(store) {
 
   async function recipientOf(id) {
     const state = await store.read();
-    return state.revealed[id] ? state.assignments?.[id] || null : null;
+    return state.revealed[id] ? recipientInDraw(state.assignments, id) : null;
   }
 
   async function reveal(id, makeAssignments) {
     const current = await store.read();
-    if (current.revealed[id]) return current.assignments?.[id] || null;
+    if (current.revealed[id]) return recipientInDraw(current.assignments, id);
     const state = await store.update((next) => {
       if (!next.revealed[id]) {
         requireWishes(next.wishes[id]);
@@ -88,7 +89,7 @@ export function createStateAccess(store) {
         next.revealed[id] = true;
       }
     });
-    return state.assignments?.[id] || null;
+    return recipientInDraw(state.assignments, id);
   }
 
   return { readWishes, saveWishes, readSession, closeSession, startSession, recipientOf, reveal };

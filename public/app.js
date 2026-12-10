@@ -32,7 +32,7 @@ const saveButton = $('#save-wishes');
 const revealButton = $('#reveal-button');
 const wheel = $('#wheel');
 const showGiftPhoto = createGiftPhotoViewer($('#gift-photo-dialog'));
-const colors = ['#ab3443', '#32594a', '#f4d6a2', '#b94d56', '#517063', '#eac48d'];
+const colors = ['#ab3443', '#32594a', '#f4d6a2', '#b94d56', '#517063', '#eac48d', '#84334d', '#f6dda9'];
 let participants = [];
 let selectedParticipant = -1;
 let dashboard;
@@ -286,7 +286,7 @@ function buildWheel() {
     label.className = 'wheel-label';
     label.style.left = (50 + Math.sin(angle) * 35) + '%';
     label.style.top = (50 - Math.cos(angle) * 35) + '%';
-    label.style.color = index % colors.length === 2 || index % colors.length === 5 ? '#38291e' : '#fffaf0';
+    label.style.color = [2, 5, 7].includes(index % colors.length) ? '#38291e' : '#fffaf0';
     label.textContent = name;
     labels.append(label);
   });
