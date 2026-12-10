@@ -134,7 +134,7 @@ test('a fresh round retains the private policy and starts with no sessions, wish
       files.set(key,value);
     }
   };
-  const live = createLiveDrawConfig({ blob, enabled:true,roundKey:publicKey });
+  const live = createLiveDrawConfig({ blob, enabled:true,roundKey:publicKey,round3Key:publicKey });
   assert.equal((await live.edition(people)).cookieName,'santa_family_live_2026');
   const expectedPolicy=createHash('sha256').update(JSON.stringify({...policy,fixedPairs:[]})).digest('hex');
   const extraExcludedEdges = [[p(3),p(7)],[p(3),p(10)],[p(3),p(11)]];
@@ -166,6 +166,26 @@ test('a fresh round retains the private policy and starts with no sessions, wish
   }
   assert.equal(files.get(oldDrawKey),old);
   assert.equal((await reset(expectedPolicy)).code,200);
+  const testWish = 'regalonavidad/family-2026-round-2/state-v2/wishes/p0.json';
+  files.set(testWish, JSON.stringify({ wishes: [{ text:'Test only' }] }));
+  const r2Policy = JSON.parse(files.get('regalonavidad/family-2026-round-2-config.json'));
+  const data = Buffer.from(JSON.stringify({ version:'family-2026-round-3', expectedPolicy:r2Policy.hash }));
+  const result = {};
+  await live.install({method:'POST', headers:{},body:{signed:data.toString('base64url'),signature:sign(null,data,privateKey).toString('base64url')}},{
+    writeHead(code){result.code=code;},
+    end(body){result.body=JSON.parse(body);}
+  },people);
+  assert.equal(result.code,201);
+  assert.deepEqual(result.body,activated.body);
+  assert.equal((await live.edition(people)).cookieName,'santa_family_round3_2026');
+  assert.deepEqual(JSON.parse(files.get('regalonavidad/family-2026-round-3-config.json')),r2Policy);
+  assert.deepEqual([...files.keys()].filter(k=>k.includes('/family-2026-round-3/')),
+    ['regalonavidad/family-2026-round-3/state-v2/draw.json']);
+  const prepared = JSON.parse(files.get('regalonavidad/family-2026-round-3/state-v2/draw.json')).assignments;
+  assert.equal(new Set(Object.values(prepared)).size,21);
+  for (const [a,b] of fixedPairs) assert.equal(prepared[a],b);
+  for (const [a,b] of extraExcludedEdges) assert.notEqual(prepared[a],b);
+  assert.ok(files.has(testWish));
 });
 
 
