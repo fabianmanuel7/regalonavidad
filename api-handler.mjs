@@ -1,4 +1,4 @@
-import { randomBytes, randomInt } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { createStateAccess } from './state-store.mjs';
 import { PARTICIPANTS } from './participants.mjs';
 
@@ -179,6 +179,11 @@ async function participantForSession(store, participants, token) {
 export function createApi(store, { secureCookies = false, giftAlerts, defer = () => {}, participants = PARTICIPANTS, cookieName = COOKIE, deviceNotice = false, drawAssignments, iphoneReminders } = {}) {
   const cookieOptions = `Path=/; HttpOnly; SameSite=Lax${secureCookies ? '; Secure' : ''}`;
   const dataForRequest = store.forRequest ?? (() => createStateAccess(store));
+  // Scope local backups to this browser session and edition without exposing its cookie.
+  async function ownDashboard(data, participantId, token, known) {
+    const result = await dashboard(data, participants, participantId, known);
+    return { ...result, draftScope: createHash('sha256').update(cookieName + ':' + token).digest('hex') };
+  }
   return async function handleApi(req, res, pathname) {
     try {
       if (req.method === 'GET' && pathname === '/api/participants') {
@@ -195,7 +200,7 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
         const previousToken = parseCookies(req)[cookieName];
         if (deviceNotice) {
           const knownHere = previousToken && await data.readSession(previousToken) === participantId;
-          if (knownHere) return send(res, 200, await dashboard(data, participants, participantId));
+          if (knownHere) return send(res, 200, await ownDashboard(data, participantId, previousToken));
           const firstChoice = await data.claimName(participantId);
           if (!firstChoice && body?.acknowledgeDeviceNotice !== true) {
             return send(res, 409, { code: 'DEVICE_NOTICE', error: 'Este nombre ya fue elegido en otro dispositivo.' });
@@ -203,7 +208,7 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
         }
         const token = randomBytes(32).toString('hex');
         await data.startSession(token, participantId, previousToken);
-        return send(res, 200, await dashboard(data, participants, participantId), {
+        return send(res, 200, await ownDashboard(data, participantId, token), {
           'set-cookie': `${cookieName}=${token}; ${cookieOptions}; Max-Age=2592000`
         });
       }
@@ -216,7 +221,7 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
 
       if (req.method === 'GET' && pathname === '/api/dashboard') {
         const participantId = await participantForSession(data, participants, token);
-        return send(res, 200, await dashboard(data, participants, participantId));
+        return send(res, 200, await ownDashboard(data, participantId, token));
       }
 
       if (pathname === '/api/iphone-reminder' && ['GET', 'POST'].includes(req.method)) {
@@ -280,13 +285,13 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
             console.error('No se pudo enviar un aviso de pedido:', error.name);
           }));
         }
-        return send(res, 200, await dashboard(data, participants, participantId, { wishes }));
+        return send(res, 200, await ownDashboard(data, participantId, token, { wishes }));
       }
 
       if (req.method === 'POST' && pathname === '/api/reveal') {
         const participantId = await participantForSession(data, participants, token);
         const recipientId = await data.reveal(participantId, drawAssignments ?? (() => makeAssignments(participants)));
-        return send(res, 200, await dashboard(data, participants, participantId, { recipientId }));
+        return send(res, 200, await ownDashboard(data, participantId, token, { recipientId }));
       }
 
       return send(res, 404, { error: 'No encontramos esa página.' });

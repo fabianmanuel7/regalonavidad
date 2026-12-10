@@ -99,3 +99,17 @@ test('legacy cards get stable distinct IDs without renaming valid IDs or discard
   const persisted = await request('PUT', '/api/wishes', { wishes: legacy }, ana);
   assert.deepEqual(persisted.data.wishes, first.data.wishes);
 });
+
+test('the local draft scope stays stable across refreshes but is unique to a session', async () => {
+  const { request, login } = harness();
+  const firstCookie = await login('ana');
+  const secondCookie = await login('ana');
+  const first = await request('GET', '/api/dashboard', undefined, firstCookie);
+  const second = await request('GET', '/api/dashboard', undefined, secondCookie);
+  assert.match(first.data.draftScope, /^[0-9a-f]{64}$/);
+  assert.notEqual(first.data.draftScope, firstCookie.split('=')[1]);
+  assert.notEqual(first.data.draftScope, second.data.draftScope);
+  assert.equal((await request('GET', '/api/dashboard', undefined, firstCookie)).data.draftScope, first.data.draftScope);
+  const published = await request('PUT', '/api/wishes', { wishes: [{ text: 'Libro' }] }, firstCookie);
+  assert.equal(published.data.draftScope, first.data.draftScope);
+});

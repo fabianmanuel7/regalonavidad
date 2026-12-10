@@ -11,18 +11,131 @@ const WIDTHS = [['Fino', .004, 3], ['Medio', .009, 6], ['Grueso', .018, 10]];
 const HANDLES = [['smaller', 'Reducir tamaño', '−'], ['larger', 'Aumentar tamaño', '+'], ['rotate', 'Girar capa', '↻'], ['delete', 'Quitar capa', '🗑️']];
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
-/** Edit the portrait board, preserving layers on apply and flattening them for the recipient. */
-export async function openGiftCanvas(scene, { images = [], audio = null } = {}) {
-  let layers = Array.isArray(scene?.layers) ? structuredClone(scene.layers) : [];
-  if (layers.length + images.length > MAX_LAYERS) throw new Error('El lienzo llegó al límite de capas.');
+async function loadImages(layers, images = []) {
   const sourceImages = new Map();
-  const imageSources = [...new Set([...layers.filter(({ type }) => type === 'image').map(({ src }) => src), ...images])];
-  await Promise.all(imageSources.map(async (src) => {
+  const imageSources = new Set([...layers.filter(({ type }) => type === 'image').map(({ src }) => src), ...images]);
+  await Promise.all(Array.from(imageSources, async (src) => {
     const image = new Image();
     image.src = src;
     await image.decode();
     sourceImages.set(src, image);
   }));
+
+  return sourceImages;
+}
+
+function textMetrics(target, text) {
+  const fontSize = 58;
+  const lineHeight = 71;
+  const maxWidth = BOARD_WIDTH * .66;
+  const lines = [];
+  target.font = `700 ${fontSize}px system-ui, sans-serif`;
+  for (const paragraph of text.split('\n')) {
+    let line = '';
+    for (const word of paragraph.split(/\s+/)) {
+      const next = line ? `${line} ${word}` : word;
+      if (line && target.measureText(next).width > maxWidth) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = next;
+      }
+    }
+    lines.push(line);
+  }
+  const width = Math.min(maxWidth, Math.max(...lines.map((line) => target.measureText(line).width)));
+  return { lines, lineHeight, w: Math.max(24, width), h: lineHeight * lines.length };
+}
+
+function frame(target, layer, sourceImages) {
+  if (layer.type === 'text') return textMetrics(target, layer.text);
+  const image = sourceImages.get(layer.src);
+  const scale = Math.min(BOARD_WIDTH * .45 / image.naturalWidth, BOARD_HEIGHT * .45 / image.naturalHeight);
+  return { w: image.naturalWidth * scale, h: image.naturalHeight * scale };
+}
+
+function paintStroke(target, { points, color, width }) {
+  if (!points.length) return;
+  const [startX, startY] = points[0];
+  target.beginPath();
+  target.lineCap = 'round';
+  target.lineJoin = 'round';
+  target.lineWidth = width * BOARD_WIDTH;
+  target.moveTo(startX * BOARD_WIDTH, startY * BOARD_HEIGHT);
+  if (points.length === 1) {
+    target.fillStyle = color;
+    target.arc(startX * BOARD_WIDTH, startY * BOARD_HEIGHT, target.lineWidth / 2, 0, Math.PI * 2);
+    target.fill();
+    return;
+  }
+  for (let i = 1; i < points.length - 1; i++) {
+    const [x, y] = points[i];
+    const [nextX, nextY] = points[i + 1];
+    target.quadraticCurveTo(x * BOARD_WIDTH, y * BOARD_HEIGHT,
+      (x + nextX) * BOARD_WIDTH / 2, (y + nextY) * BOARD_HEIGHT / 2);
+  }
+  const [endX, endY] = points[points.length - 1];
+  target.lineTo(endX * BOARD_WIDTH, endY * BOARD_HEIGHT);
+  target.strokeStyle = color;
+  target.stroke();
+}
+
+function drawBoard(target, width, height, layers, sourceImages, selected = -1) {
+  target.setTransform(width / BOARD_WIDTH, 0, 0, height / BOARD_HEIGHT, 0, 0);
+  target.fillStyle = PAPER;
+  target.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
+  layers.forEach((layer, index) => {
+    if (layer.type === 'stroke') {
+      paintStroke(target, layer);
+      return;
+    }
+    target.save();
+    target.translate(layer.x * BOARD_WIDTH, layer.y * BOARD_HEIGHT);
+    target.rotate(layer.rotation);
+    target.scale(layer.scale, layer.scale);
+    const bounds = frame(target, layer, sourceImages);
+    if (layer.type === 'image') {
+      target.drawImage(sourceImages.get(layer.src), -bounds.w / 2, -bounds.h / 2, bounds.w, bounds.h);
+    } else {
+      target.fillStyle = layer.color;
+      target.textAlign = 'center';
+      target.textBaseline = 'middle';
+      bounds.lines.forEach((line, i) => {
+        target.fillText(line, 0, (i + .5) * bounds.lineHeight - bounds.h / 2, bounds.w);
+      });
+    }
+    if (selected === index) {
+      const padding = 7 / layer.scale;
+      const outline = [-(bounds.w / 2 + padding), -(bounds.h / 2 + padding), bounds.w + padding * 2, bounds.h + padding * 2];
+      target.strokeStyle = '#fffaf1';
+      target.lineWidth = 7 / layer.scale;
+      target.strokeRect(...outline);
+      target.strokeStyle = '#932e55';
+      target.lineWidth = 3 / layer.scale;
+      target.strokeRect(...outline);
+    }
+    target.restore();
+  });
+}
+
+function makePreview(layers, sourceImages) {
+  if (!layers.length) return null;
+  const exported = document.createElement('canvas');
+  exported.width = BOARD_WIDTH;
+  exported.height = BOARD_HEIGHT;
+  drawBoard(exported.getContext('2d'), BOARD_WIDTH, BOARD_HEIGHT, layers, sourceImages);
+  return exported.toDataURL('image/jpeg', .9);
+}
+
+export async function renderGiftCanvasPreview(scene) {
+  return makePreview(scene.layers, await loadImages(scene.layers));
+}
+
+/** Edit the portrait board, preserving layers on apply and flattening them for the recipient. */
+export async function openGiftCanvas(scene, { images = [], audio = null, onCheckpoint } = {}) {
+  let layers = Array.isArray(scene?.layers) ? structuredClone(scene.layers) : [];
+  if (layers.length + images.length > MAX_LAYERS) throw new Error('El lienzo llegó al límite de capas.');
+  const sourceImages = await loadImages(layers, images);
 
   const undoStack = [];
   let selected = -1;
@@ -184,105 +297,11 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
     selector.disabled = !layers.length;
   }
 
-  function textMetrics(target, text) {
-    const fontSize = 58;
-    const lineHeight = 71;
-    const maxWidth = BOARD_WIDTH * .66;
-    const lines = [];
-    target.font = `700 ${fontSize}px system-ui, sans-serif`;
-    for (const paragraph of text.split('\n')) {
-      let line = '';
-      for (const word of paragraph.split(/\s+/)) {
-        const next = line ? `${line} ${word}` : word;
-        if (line && target.measureText(next).width > maxWidth) {
-          lines.push(line);
-          line = word;
-        } else {
-          line = next;
-        }
-      }
-      lines.push(line);
-    }
-    const width = Math.min(maxWidth, Math.max(...lines.map((line) => target.measureText(line).width)));
-    return { lines, lineHeight, w: Math.max(24, width), h: lineHeight * lines.length };
-  }
-
-  function frame(target, layer) {
-    if (layer.type === 'text') return textMetrics(target, layer.text);
-    const image = sourceImages.get(layer.src);
-    const scale = Math.min(BOARD_WIDTH * .45 / image.naturalWidth, BOARD_HEIGHT * .45 / image.naturalHeight);
-    return { w: image.naturalWidth * scale, h: image.naturalHeight * scale };
-  }
-
-  function paintStroke(target, { points, color, width }) {
-    if (!points.length) return;
-    const [startX, startY] = points[0];
-    target.beginPath();
-    target.lineCap = 'round';
-    target.lineJoin = 'round';
-    target.lineWidth = width * BOARD_WIDTH;
-    target.moveTo(startX * BOARD_WIDTH, startY * BOARD_HEIGHT);
-    if (points.length === 1) {
-      target.fillStyle = color;
-      target.arc(startX * BOARD_WIDTH, startY * BOARD_HEIGHT, target.lineWidth / 2, 0, Math.PI * 2);
-      target.fill();
-      return;
-    }
-    for (let i = 1; i < points.length - 1; i++) {
-      const [x, y] = points[i];
-      const [nextX, nextY] = points[i + 1];
-      target.quadraticCurveTo(x * BOARD_WIDTH, y * BOARD_HEIGHT,
-        (x + nextX) * BOARD_WIDTH / 2, (y + nextY) * BOARD_HEIGHT / 2);
-    }
-    const [endX, endY] = points[points.length - 1];
-    target.lineTo(endX * BOARD_WIDTH, endY * BOARD_HEIGHT);
-    target.strokeStyle = color;
-    target.stroke();
-  }
-
-  function drawBoard(target, width, height, editing) {
-    target.setTransform(width / BOARD_WIDTH, 0, 0, height / BOARD_HEIGHT, 0, 0);
-    target.fillStyle = PAPER;
-    target.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
-    layers.forEach((layer, index) => {
-      if (layer.type === 'stroke') {
-        paintStroke(target, layer);
-        return;
-      }
-      target.save();
-      target.translate(layer.x * BOARD_WIDTH, layer.y * BOARD_HEIGHT);
-      target.rotate(layer.rotation);
-      target.scale(layer.scale, layer.scale);
-      const bounds = frame(target, layer);
-      if (layer.type === 'image') {
-        target.drawImage(sourceImages.get(layer.src), -bounds.w / 2, -bounds.h / 2, bounds.w, bounds.h);
-      } else {
-        target.fillStyle = layer.color;
-        target.textAlign = 'center';
-        target.textBaseline = 'middle';
-        bounds.lines.forEach((line, i) => {
-          target.fillText(line, 0, (i + .5) * bounds.lineHeight - bounds.h / 2, bounds.w);
-        });
-      }
-      if (editing && selected === index && mode !== 'draw') {
-        const padding = 7 / layer.scale;
-        const outline = [-(bounds.w / 2 + padding), -(bounds.h / 2 + padding), bounds.w + padding * 2, bounds.h + padding * 2];
-        target.strokeStyle = '#fffaf1';
-        target.lineWidth = 7 / layer.scale;
-        target.strokeRect(...outline);
-        target.strokeStyle = '#932e55';
-        target.lineWidth = 3 / layer.scale;
-        target.strokeRect(...outline);
-      }
-      target.restore();
-    });
-  }
-
   function queueRender() {
     if (pendingFrame) return;
     pendingFrame = requestAnimationFrame(() => {
       pendingFrame = 0;
-      if (canvas.width && canvas.height) drawBoard(ctx, canvas.width, canvas.height, true);
+      if (canvas.width && canvas.height) drawBoard(ctx, canvas.width, canvas.height, layers, sourceImages, mode === 'draw' ? -1 : selected);
     });
   }
 
@@ -307,6 +326,20 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
     dialog.style.setProperty('--viewport-top', `${viewport.offsetTop}px`);
   }
 
+  function newTextLayer(text) {
+    const count = layers.filter(({ type }) => type === 'text').length;
+    return { type: 'text', text, color: textColor, x: .5, y: .49 + (count % 4) * .10, scale: 1, rotation: 0 };
+  }
+
+  function checkpoint() {
+    if (!onCheckpoint || finished) return;
+    const copy = layers.slice();
+    const text = mode === 'text' ? textInput.value.trim() : '';
+    if (text && copy[selected]?.type === 'text') copy[selected] = { ...copy[selected], text, color: textColor };
+    else if (text && copy.length < MAX_LAYERS) copy.push(newTextLayer(text));
+    onCheckpoint({ layers: copy });
+  }
+
   function applyText() {
     const text = textInput.value.trim();
     if (!text) return true;
@@ -322,8 +355,7 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
         return false;
       }
       saveUndo();
-      const count = layers.filter(({ type }) => type === 'text').length;
-      layers.push({ type: 'text', text, color: textColor, x: .5, y: .49 + (count % 4) * .10, scale: 1, rotation: 0 });
+      layers.push(newTextLayer(text));
       select(layers.length - 1);
     }
     textInput.blur();
@@ -380,15 +412,7 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
 
   function apply() {
     if (mode === 'text' && !applyText()) return;
-    let preview = null;
-    if (layers.length) {
-      const exported = document.createElement('canvas');
-      exported.width = BOARD_WIDTH;
-      exported.height = BOARD_HEIGHT;
-      drawBoard(exported.getContext('2d'), BOARD_WIDTH, BOARD_HEIGHT, false);
-      preview = exported.toDataURL('image/jpeg', .9);
-    }
-    finish({ scene: { layers }, preview });
+    finish({ scene: { layers }, preview: makePreview(layers, sourceImages) });
   }
 
   dialog.addEventListener('click', (event) => {
@@ -423,15 +447,21 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
       else replaceLayer(selected, { scale: clamp(layer.scale * (action === 'larger' ? 1.15 : 1 / 1.15), .16, 4) });
       queueRender();
     }
+    if (button.dataset.mode || button.dataset.color || ['undo', 'new-text', 'delete', 'larger', 'smaller', 'rotate'].includes(action)) checkpoint();
   });
+  textInput.addEventListener('input', checkpoint);
   textForm.addEventListener('submit', (event) => {
     event.preventDefault();
     setMode('move');
     if (mode === 'move') canvas.focus({ preventScroll: true });
+    checkpoint();
   });
   selector.addEventListener('change', () => select(Number(selector.value)));
   dialog.querySelectorAll('input[type="color"]').forEach((input) => {
-    input.addEventListener('change', () => applyColor(input.value, input.closest('[data-panel]').dataset.panel));
+    input.addEventListener('change', () => {
+      applyColor(input.value, input.closest('[data-panel]').dataset.panel);
+      checkpoint();
+    });
   });
 
   function position(event) {
@@ -452,7 +482,7 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
       const sin = Math.sin(layer.rotation);
       const x = (dx * cos + dy * sin) / layer.scale;
       const y = (-dx * sin + dy * cos) / layer.scale;
-      const { w, h } = frame(ctx, layer);
+      const { w, h } = frame(ctx, layer, sourceImages);
       const margin = 12 / layer.scale;
       if (Math.abs(x) <= w / 2 + margin && Math.abs(y) <= h / 2 + margin) return i;
     }
@@ -499,7 +529,7 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
     if (!contacts.size && mode !== 'draw') {
       const index = hitLayer(point);
       if (mode === 'text') {
-        if (index >= 0 && index !== selected && applyText()) select(index);
+        if (index >= 0 && index !== selected && applyText()) { select(index); checkpoint(); }
         return;
       }
       if (index !== selected) select(index);
@@ -557,7 +587,7 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
         updateControls();
         queueRender();
       }
-      if (!contacts.size) gesture = null;
+      if (!contacts.size) { gesture = null; checkpoint(); }
       else if (gesture) beginGesture(gesture.index, gesture.recorded);
     });
   }
@@ -571,11 +601,13 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
     saveUndo();
     replaceLayer(selected, { x: clamp(layer.x + .02 * step[0], 0, 1), y: clamp(layer.y + .02 * step[1], 0, 1) });
     queueRender();
+    checkpoint();
   });
   dialog.addEventListener('keydown', (event) => {
     if (event.target === textInput || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'z') return;
     event.preventDefault();
     undo();
+    checkpoint();
   });
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
@@ -588,6 +620,7 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
   viewport?.addEventListener('resize', fitViewport);
   viewport?.addEventListener('scroll', fitViewport);
   observer.observe(stage);
+  if (images.length) checkpoint();
   return result;
 }
 

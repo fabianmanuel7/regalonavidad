@@ -1,4 +1,5 @@
-import { openGiftCanvas } from './gift-canvas.js';
+import { openGiftCanvas, renderGiftCanvasPreview } from './gift-canvas.js';
+import { createGiftDraftBackup, giftDraftBase } from './gift-draft-backup.js';
 import { mountGiftOptionsDeck } from './gift-options-deck.js';
 import { renderGiftDescription } from './gift-links.js';
 import { createGiftAlert } from './gift-alert.js';
@@ -48,6 +49,9 @@ let selectedParticipant = -1;
 let dashboard;
 let draft;
 let drafts = [];
+const draftBackup = createGiftDraftBackup();
+let draftBase;
+let canvasCheckpoint;
 const maxOptions = 6;
 let recorder;
 let busy = false;
@@ -95,13 +99,33 @@ function newGiftDraft() {
   return { id: crypto.randomUUID(), text: '', audio: null, photos: [], canvas: null };
 }
 
-function loadGiftDraft(wishes) {
-  const activeId = draft?.id;
+function loadGiftDraft(wishes, activeId = draft?.id) {
   drafts = wishes.length ? structuredClone(wishes) : [newGiftDraft()];
   draft = drafts.find(({ id }) => id === activeId) || drafts[0];
   audioStatus.textContent = '';
   descriptionOpen = false;
   drawGiftDraft();
+}
+
+function saveDraftCheckpoint() {
+  const scope = dashboard?.draftScope;
+  const base = draftBase;
+  if (!scope || !base || !draft) return;
+  draftBackup.save({ scope, base, drafts, activeId: draft.id, canvasCheckpoint });
+}
+
+async function restoreDraftCheckpoint(saved) {
+  if (!saved?.canvasCheckpoint) return;
+  const { id, scene } = saved.canvasCheckpoint;
+  const option = saved.drafts.find(draft => draft.id === id);
+  if (!option) return;
+  try {
+    const preview = await renderGiftCanvasPreview(scene);
+    option.canvas = scene;
+    option.photos = preview ? [preview] : [];
+  } catch {
+    // If a cached asset is unreadable, keep the earlier committed option.
+  }
 }
 
 const deck = mountGiftOptionsDeck($('#gift-options'), {
@@ -119,6 +143,7 @@ const deck = mountGiftOptionsDeck($('#gift-options'), {
     if (busy || recorder || editingCanvas || drafts.length >= maxOptions) return;
     draft = newGiftDraft();
     drafts.push(draft);
+    saveDraftCheckpoint();
     descriptionOpen = false;
     audioStatus.textContent = '';
     announce();
@@ -131,6 +156,7 @@ const deck = mountGiftOptionsDeck($('#gift-options'), {
     if (hasContent(drafts[index]) && !window.confirm('¿Quitar esta opción de regalo de tu pedido?')) return;
     drafts.splice(index, 1);
     if (draft.id === id) draft = drafts[Math.min(index, drafts.length - 1)];
+    saveDraftCheckpoint();
     descriptionOpen = false;
     audioStatus.textContent = '';
     announce();
@@ -316,10 +342,14 @@ identityConfirm.querySelector('form').addEventListener('submit', async (event) =
 });
 
 async function showDashboard(data) {
-  const step = data.recipient || data.wishes.some(hasContent) ? 'draw' : 'wishes';
+  draftBase = await giftDraftBase(data.wishes);
+  const saved = await draftBackup.read(data.draftScope, draftBase);
+  await restoreDraftCheckpoint(saved);
+  const step = !saved && (data.recipient || data.wishes.some(hasContent)) ? 'draw' : 'wishes';
   if (step === 'draw') await giftReel.waitForPortraits();
   dashboard = data;
-  loadGiftDraft(data.wishes);
+  canvasCheckpoint = undefined;
+  loadGiftDraft(saved?.drafts ?? data.wishes, saved?.activeId);
   identityView.hidden = true;
   dashboardView.hidden = false;
   $('#participant-name').textContent = data.participant.name;
@@ -395,10 +425,18 @@ async function editGiftCanvas(origin, files = []) {
       return;
     }
     const scene = initialGiftScene(draft);
-    const result = await openGiftCanvas(scene, { images, audio: draft.audio });
+    const result = await openGiftCanvas(scene, {
+      images, audio: draft.audio,
+      onCheckpoint(updatedScene) {
+        canvasCheckpoint = { id: draft.id, scene: updatedScene };
+        saveDraftCheckpoint();
+      }
+    });
     if (result) {
+      canvasCheckpoint = undefined;
       draft.canvas = result.scene;
       draft.photos = result.preview && result.scene.layers.length ? [result.preview] : [];
+      saveDraftCheckpoint();
       drawGiftDraft();
     }
     if (failedImages) announce('Alguna foto no se pudo abrir. Prueba con una imagen JPG, PNG o WebP.');
@@ -517,6 +555,7 @@ async function recordAudio() {
         if (!chunks.length) throw new Error();
         const audio = new Blob(chunks, { type: (media.mimeType || chunks[0].type || 'audio/webm').split(';')[0] });
         draft.audio = await asDataURL(audio);
+        saveDraftCheckpoint();
         drawGiftDraft();
         audioStatus.textContent = 'Nota lista para guardar.';
       } catch {
@@ -691,6 +730,7 @@ recordButton.addEventListener('click', recordAudio);
 
 removeAudio.addEventListener('click', () => {
   draft.audio = null;
+  saveDraftCheckpoint();
   audioStatus.textContent = '';
   drawGiftDraft();
   recordButton.focus();
@@ -720,6 +760,7 @@ descriptionDone.addEventListener('click', () => {
 descriptionField.addEventListener('input', () => {
   if (!draft) return;
   draft.text = descriptionField.value;
+  saveDraftCheckpoint();
 });
 
 wishForm.addEventListener('submit', async (event) => {
@@ -734,7 +775,10 @@ wishForm.addEventListener('submit', async (event) => {
   announce();
   announceBusy(true);
   try {
+    const scope = dashboard.draftScope;
     dashboard = await api('/wishes', 'PUT', { wishes: await fitWishes(wishes) });
+    draftBackup.clear(scope, draftBase);
+    draftBase = await giftDraftBase(dashboard.wishes);
     loadGiftDraft(dashboard.wishes);
     await giftReel.waitForPortraits();
     showResult();
