@@ -427,3 +427,12 @@ button { color: inherit; }
 @media (prefers-reduced-motion: no-preference) {
   .identity-confirm[open], .identity-confirm[open]::backdrop { animation: gift-detail-appear 160ms ease-out both; }
 }
+
+.gift-alert { margin: .85rem auto 0; }
+.gift-alert .button-light { width: auto; max-width: 100%; min-width: 0; min-height: 44px; font-size: .78rem; }
+.gift-alert .button-light:disabled { opacity: .72; cursor: default; transform: none; }
+.gift-alert p { color: #f4e7c9; font-size: .8rem; margin: .5rem 0 0; }
+.gift-alert p:empty { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .gift-alert:not([hidden]) { animation: gift-detail-appear 180ms ease-out both; }
+}

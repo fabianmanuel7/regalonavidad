@@ -1,3 +1,5 @@
+import { waitUntil } from '@vercel/functions';
+import { createGiftAlerts } from './gift-alerts.mjs';
 import { createApi } from './api-handler.mjs';
 import { createBlobStore } from './blob-store.mjs';
 
@@ -14,7 +16,12 @@ export function blobStatePath({ VERCEL_ENV, VERCEL_URL, VERCEL_GIT_COMMIT_SHA })
   return deployment ? `regalonavidad/preview/${deployment}/state.json` : 'regalonavidad/preview/state.json';
 }
 
-const handleApi = createApi(createBlobStore(blobStatePath(process.env)), { secureCookies: true });
+const statePath = blobStatePath(process.env);
+const handleApi = createApi(createBlobStore(statePath), {
+  secureCookies: true,
+  giftAlerts: createGiftAlerts(statePath),
+  defer: waitUntil
+});
 
 export function endpoint(pathname) {
   return (req, res) => handleApi(req, res, pathname);

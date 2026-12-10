@@ -1,6 +1,7 @@
 import { openGiftCanvas } from './gift-canvas.js';
 import { mountGiftOptionsDeck } from './gift-options-deck.js';
 import { renderGiftDescription } from './gift-links.js';
+import { createGiftAlert } from './gift-alert.js';
 import { createGiftPhotoViewer } from './gift-photo-viewer.js';
 
 const $ = (selector) => document.querySelector(selector);
@@ -43,6 +44,10 @@ let recorder;
 let wheelRotation = 0;
 let busy = false;
 let editingCanvas = false;
+const giftAlert = createGiftAlert({
+  panel: $('#gift-alert'), button: $('#gift-alert-enable'), status: $('#gift-alert-status'),
+  api, refresh: () => refreshRecipient({ force: true })
+});
 
 async function api(url, method = 'GET', body) {
   const response = await fetch('/api' + url, {
@@ -593,6 +598,7 @@ const recipientDeck = mountGiftOptionsDeck($('#recipient-options-deck'), {
 function renderRecipientOption() {
   const recipient = dashboard?.recipient;
   const options = recipient?.wishes ?? [];
+  giftAlert.render(dashboard?.participant, recipient);
   const title = $('#recipient-options-title');
   const copy = options.length === 1 ? 'Esta es su única opción' : 'Estas son sus opciones:';
   title.hidden = options.length === 0;
@@ -763,9 +769,9 @@ revealButton.addEventListener('click', async () => {
   }
 });
 
-async function refreshRecipient() {
+async function refreshRecipient({ force = false } = {}) {
   const current = dashboard;
-  if (busy || !current?.recipient || document.hidden) return;
+  if (busy || !current?.recipient || (!force && document.hidden)) return;
   try {
     const latest = await api('/dashboard');
     if (dashboard !== current || busy || latest.participant.id !== current.participant.id) return;

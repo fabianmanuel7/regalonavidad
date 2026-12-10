@@ -176,7 +176,7 @@ async function participantForSession(store, token) {
   return participantId;
 }
 
-export function createApi(store, { secureCookies = false } = {}) {
+export function createApi(store, { secureCookies = false, giftAlerts, defer = () => {} } = {}) {
   const cookieOptions = `Path=/; HttpOnly; SameSite=Lax${secureCookies ? '; Secure' : ''}`;
   const dataForRequest = store.forRequest ?? (() => createStateAccess(store));
   return async function handleApi(req, res, pathname) {
@@ -211,6 +211,23 @@ export function createApi(store, { secureCookies = false } = {}) {
         return send(res, 200, await dashboard(data, participantId));
       }
 
+      if (pathname === '/api/gift-alert' && (req.method === 'GET' || req.method === 'POST')) {
+        if (!giftAlerts || !/\bAndroid\b/i.test(req.headers['user-agent'] ?? '') ||
+            ['cross-site', 'same-site'].includes(req.headers['sec-fetch-site'])) {
+          return send(res, 404, { error: 'Los avisos solo están disponibles desde este sitio en Android.' });
+        }
+        const giver = await participantForSession(data, token);
+        const recipient = await data.recipientOf(giver);
+        if (!recipient) return send(res, 409, { error: 'Primero gira la ruleta.' });
+        if ((await data.readWishes(recipient)).length) return send(res, 200, { ready: true });
+        if (req.method === 'GET') return send(res, 200, await giftAlerts.settings());
+        if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '') ||
+            Number(req.headers['content-length'] ?? 0) > 4096) {
+          return send(res, 400, { error: 'La suscripción no tiene un formato válido.' });
+        }
+        return send(res, 200, await giftAlerts.subscribe(data, giver, recipient, await readJson(req)));
+      }
+
       if (req.method === 'PUT' && pathname === '/api/wishes') {
         const participantId = await participantForSession(data, token);
         const body = await readJson(req);
@@ -219,6 +236,11 @@ export function createApi(store, { secureCookies = false } = {}) {
           return send(res, 413, { error: 'El pedido es muy grande. Quita alguna foto o acorta la nota de voz.' });
         }
         await data.saveWishes(participantId, wishes);
+        if (giftAlerts && wishes.length) {
+          defer(giftAlerts.published(data, participantId).catch((error) => {
+            console.error('No se pudo enviar un aviso de pedido:', error.name);
+          }));
+        }
         return send(res, 200, await dashboard(data, participantId, { wishes }));
       }
 

@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { createECDH, randomBytes } from 'node:crypto';
+import webPush from 'web-push';
+import { createGiftAlerts } from '../gift-alerts.mjs';
 import test from 'node:test';
 import { once } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
@@ -31,6 +34,7 @@ function mockBlob(legacy) {
       }
       return exists ? { statusCode: 200, stream: new Response(text).body } : null;
     },
+    async del(name) { contents.delete(name); },
     async put(name, body, options) {
       assert.equal(options.access, 'private');
       assert.equal(options.addRandomSuffix, false);
@@ -52,10 +56,10 @@ function mockBlob(legacy) {
   };
 }
 
-async function apiHarness(t, blob) {
+async function apiHarness(t, blob, options = {}) {
   // Separate application instances share a Blob service, with no shared
   // in-process queue or cache to accidentally serialize the race.
-  const handlers = IDS.map(() => createApi(createBlobStore(stateKey, blob), { secureCookies: true }));
+  const handlers = IDS.map(() => createApi(createBlobStore(stateKey, blob), { secureCookies: true, ...options }));
   let count = 0;
   const server = http.createServer((req, res) => handlers[count++ % handlers.length](req, res, req.url));
   server.listen(0, '127.0.0.1');
@@ -65,8 +69,8 @@ async function apiHarness(t, blob) {
   });
   const baseUrl = 'http://127.0.0.1:' + server.address().port;
 
-  async function request(method, path, body, cookie) {
-    const headers = { ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) };
+  async function request(method, path, body, cookie, extraHeaders = {}) {
+    const headers = { ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...extraHeaders };
     const res = await fetch(baseUrl + path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
     return { status: res.status, cookie: res.headers.get('set-cookie')?.split(';', 1)[0], data: await res.json() };
   }
@@ -210,4 +214,44 @@ test('new test profiles can join a saved six-person draw without changing it', a
   assert.deepEqual(revisited.map(({ data }) => data.recipient.id), recipients);
   assert.equal(blob.contents.get(drawKey), saved);
   assert.ok(!blob.writes.includes(drawKey));
+});
+
+test('Android opt-in uses a private subscription and sends one generic alert after publication', async (t) => {
+  const blob = mockBlob({ assignments: { ana: 'luis', luis: 'ana' }, revealed: { ana: true } });
+  const pending = [];
+  const calls = [];
+  const giftAlerts = createGiftAlerts(stateKey, { blob, delay: async () => {}, transport: {
+    generateVAPIDKeys: () => webPush.generateVAPIDKeys(),
+    sendNotification: async (sub, body, options) => {
+      // Exercise real encryption and signing without contacting a push provider.
+      const encrypted = webPush.generateRequestDetails(sub, body, options);
+      assert.ok(encrypted.headers.Authorization);
+      calls.push(JSON.parse(body));
+    }
+  } });
+  const { request, login } = await apiHarness(t, blob, { giftAlerts, defer: task => pending.push(task) });
+  const ana = await login('ana');
+  const luis = await login('luis');
+  const android = { 'user-agent': 'Mozilla/5.0 (Linux; Android 15) Chrome/145 Mobile', 'sec-fetch-site': 'same-origin' };
+  assert.equal((await request('GET', '/api/gift-alert', undefined, ana, { 'user-agent': 'iPhone' })).status, 404);
+  assert.equal((await request('GET', '/api/gift-alert', undefined, null, android)).status, 401);
+  assert.equal((await request('GET', '/api/gift-alert', undefined, luis, android)).status, 409);
+  const keyReads = await Promise.all([1, 2].map(() => request('GET', '/api/gift-alert', undefined, ana, android)));
+  assert.deepEqual(keyReads[0].data, keyReads[1].data);
+  assert.deepEqual(Object.keys(keyReads[0].data), ['publicKey']);
+  const ecdh = createECDH('prime256v1');
+  const keys = { p256dh: ecdh.generateKeys().toString('base64url'), auth: randomBytes(16).toString('base64url') };
+  const sub = { endpoint: 'https://fcm.googleapis.com/fcm/send/test-token', keys };
+  assert.equal((await request('POST', '/api/gift-alert', sub, ana, { ...android, 'sec-fetch-site': 'cross-site' })).status, 404);
+  assert.equal((await request('POST', '/api/gift-alert', { ...sub, endpoint: 'https://example.invalid/fcm/send/test' }, ana, android)).status, 400);
+  assert.deepEqual((await request('POST', '/api/gift-alert', sub, ana, android)).data, { ready: false });
+  assert.equal(calls.length, 0);
+  const writes = await Promise.all([1, 2, 3].map(i => request('PUT', '/api/wishes', { wishes: [{ text: 'Pedido ' + i }] }, luis)));
+  assert.ok(writes.every(w => w.status === 200));
+  await Promise.all(pending);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(Object.keys(calls[0]), ['tag']);
+  assert.match(calls[0].tag, /^pedido-listo-[0-9a-f]{16}$/);
+  assert.deepEqual((await request('POST', '/api/gift-alert', sub, ana, android)).data, { ready: true });
+  assert.ok((await request('GET', '/api/dashboard', undefined, ana)).data.recipient.wishes.length);
 });
