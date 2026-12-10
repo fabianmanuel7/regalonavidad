@@ -7,7 +7,7 @@ const LEAD = 40;
 const TRAIL = 6;
 const PORTRAIT_GRACE_MS = 1400;
 
-function portraitSource({ id, portraitUrl }) {
+export function portraitSource({ id, portraitUrl }) {
   if (!/^[a-z0-9-]{1,50}$/.test(id)) return null;
   return portraitUrl === '/api/family-portrait?id=' + id ? portraitUrl : `/avatars/${id}.svg`;
 }

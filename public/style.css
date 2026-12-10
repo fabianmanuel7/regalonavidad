@@ -160,6 +160,17 @@ button { color: inherit; }
 .card { border: 1px solid #e7e0d2; border-radius: 3px; background: rgba(255, 253, 247, .8); box-shadow: 0 10px 35px rgba(44, 50, 37, .045); }
 .dashboard-view[data-step='wishes'] .dashboard-heading { width: min(100%, 38rem); align-items: center; margin-bottom: 14px; }
 .dashboard-view[data-step='wishes'] .dashboard-heading h1 { margin: 0; font-size: clamp(1.9rem, 7vw, 2.6rem); }
+.dashboard-profile__avatar { display: none; }
+.dashboard-view[data-step='wishes'] .dashboard-profile { display: flex; align-items: center; min-width: 0; gap: .7rem; }
+.dashboard-view[data-step='wishes'] .dashboard-profile h1 { min-width: 0; overflow-wrap: anywhere; }
+.dashboard-view[data-step='wishes'] .dashboard-profile__avatar {
+  position: relative; display: grid; flex: 0 0 48px; width: 48px; height: 48px; place-items: center;
+  overflow: hidden; border: 1px solid #cbb58c; border-radius: 50%;
+  background: #284638; color: #fff0cd; font: 650 1.22rem var(--serif);
+}
+.dashboard-profile__avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.dashboard-profile__avatar img:not([hidden]) + span { visibility: hidden; }
+
 #gift-options { margin: .4rem auto 0; width: min(100%, 31rem); }
 .wishes-screen { width: min(100%, 38rem); margin-inline: auto; text-align: center; }
 .wishes-screen h2 {

@@ -3,12 +3,15 @@ import { mountGiftOptionsDeck } from './gift-options-deck.js';
 import { renderGiftDescription } from './gift-links.js';
 import { createGiftAlert } from './gift-alert.js';
 import { createGiftPhotoViewer } from './gift-photo-viewer.js';
-import { createGiftReel } from './gift-reel.js';
+import { createGiftReel, portraitSource } from './gift-reel.js';
 import { celebrateDraw, stopDrawCelebration } from './draw-celebration.js';
 
 const $ = (selector) => document.querySelector(selector);
 const identityView = $('#identity-view');
 const dashboardView = $('#dashboard-view');
+const participantAvatar = $('#participant-avatar');
+participantAvatar.addEventListener('load', () => { participantAvatar.hidden = false; });
+participantAvatar.addEventListener('error', () => { participantAvatar.hidden = true; });
 const wishesView = $('#wishes-view');
 const drawView = $('#draw-view');
 const participantsTrack = $('#participants');
@@ -315,6 +318,15 @@ async function showDashboard(data) {
   identityView.hidden = true;
   dashboardView.hidden = false;
   $('#participant-name').textContent = data.participant.name;
+  $('#participant-avatar-initial').textContent = Array.from(data.participant.name.trim())[0]?.toLocaleUpperCase('es') ?? '';
+  const portrait = portraitSource(data.participant);
+  if (participantAvatar.getAttribute('src') !== portrait) {
+    participantAvatar.hidden = true;
+    if (portrait) {
+      participantAvatar.src = portrait;
+      if (participantAvatar.complete && participantAvatar.naturalWidth) participantAvatar.hidden = false;
+    } else participantAvatar.removeAttribute('src');
+  }
   giftReel.show(data.recipient);
   showResult();
   showStep(step);
