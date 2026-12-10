@@ -101,7 +101,7 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
             <button type="button" data-mode="draw"><span aria-hidden="true">✎</span>Dibujar</button>
             <button type="button" data-mode="text"><span aria-hidden="true">Aa</span>Texto</button>
           </div>
-          <button type="button" class="gift-canvas__apply" data-action="apply">Aplicar lienzo</button>
+          <button type="button" class="gift-canvas__apply" data-action="apply">Guardar</button>
         </footer>
       </div>
     </div>`;

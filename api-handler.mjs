@@ -91,9 +91,32 @@ function normalizeCanvas(canvas) {
   return { layers };
 }
 
+function hasWishId(id) {
+  return typeof id === 'string' && id.length < 100 && id.trim().length > 0;
+}
+
+function ensureWishIds(wishes) {
+  // Preserve existing valid IDs, including IDs that appear later in the
+  // array. Older records without unique IDs get stable, non-overlapping ones.
+  const used = new Set(wishes.map(wish => wish.id).filter(hasWishId));
+  const seen = new Set();
+  return wishes.map((wish, index) => {
+    if (hasWishId(wish.id) && !seen.has(wish.id)) {
+      seen.add(wish.id);
+      return wish;
+    }
+
+    const base = `wish-${index + 1}`;
+    let id = base;
+    for (let suffix = 2; used.has(id); suffix++) id = `${base}-${suffix}`;
+    used.add(id);
+    return { ...wish, id };
+  });
+}
+
 function normalizeWishes(value) {
   if (!Array.isArray(value) || value.length > 50) throw Object.assign(new Error('wishes must be an array of at most 50 items'), { status: 400 });
-  return value.map((wish, index) => {
+  return ensureWishIds(value.map((wish) => {
     if (!wish || typeof wish !== 'object' || Array.isArray(wish)) throw Object.assign(new Error('Invalid wish'), { status: 400 });
     const text = typeof wish.text === 'string' ? wish.text.trim().slice(0, 2000) : '';
     const audio = wish.audio == null ? null : wish.audio;
@@ -103,12 +126,12 @@ function normalizeWishes(value) {
     if (!Array.isArray(photos) || photos.length > 10 || photos.some(photo => typeof photo !== 'string' || !IMAGE_DATA.test(photo))) {
       throw Object.assign(new Error('photos must be an array of base64 image data URLs'), { status: 400 });
     }
-    const id = typeof wish.id === 'string' && wish.id.length < 100 ? wish.id : `wish-${index + 1}`;
+    const id = hasWishId(wish.id) ? wish.id : undefined;
     if (wish.canvas == null) return { id, text, audio, photos };
     const canvas = normalizeCanvas(wish.canvas);
     if (canvas.layers.length && !photos.length) throw canvasError('Falta la imagen del Canvas. Abre el editor y vuelve a guardar.');
     return { id, text, audio, photos, isCanvas: true, canvas };
-  }).filter((wish) => wish.text || wish.audio || wish.photos.length);
+  }).filter((wish) => wish.text || wish.audio || wish.photos.length));
 }
 
 function makeAssignments() {
@@ -136,10 +159,10 @@ function recipientWish({ canvas, ...wish }) {
 
 function dashboard(state, participantId) {
   const participant = PARTICIPANTS.find(p => p.id === participantId);
-  const wishes = state.wishes[participantId] || [];
+  const wishes = ensureWishIds(state.wishes[participantId] || []);
   const recipientId = state.revealed[participantId] && state.assignments?.[participantId];
   const recipient = recipientId
-    ? { ...PARTICIPANTS.find(p => p.id === recipientId), wishes: (state.wishes[recipientId] || []).map(recipientWish) }
+    ? { ...PARTICIPANTS.find(p => p.id === recipientId), wishes: ensureWishIds(state.wishes[recipientId] || []).map(recipientWish) }
     : null;
   return { participant, wishes, recipient };
 }

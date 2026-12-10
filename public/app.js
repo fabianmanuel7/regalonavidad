@@ -1,4 +1,5 @@
 import { openGiftCanvas } from './gift-canvas.js';
+import { mountGiftOptionsDeck } from './gift-options-deck.js';
 
 const $ = (selector) => document.querySelector(selector);
 const identityView = $('#identity-view');
@@ -24,7 +25,8 @@ let participants = [];
 let selectedParticipant = -1;
 let dashboard;
 let draft;
-let legacyWishes = [];
+let drafts = [];
+const maxOptions = 50;
 let recorder;
 let wheelRotation = 0;
 let busy = false;
@@ -59,32 +61,56 @@ function hasContent(wish) {
   return Boolean(wish.text.trim() || wish.audio || wish.photos.length || wish.canvas?.layers.length);
 }
 
+function newGiftDraft() {
+  return { id: crypto.randomUUID(), text: '', audio: null, photos: [], canvas: null };
+}
+
 function loadGiftDraft(wishes) {
-  const storedCanvas = wishes.find((wish) => wish.canvas);
-  draft = storedCanvas
-    ? structuredClone(storedCanvas)
-    : { id: crypto.randomUUID(), text: '', audio: null, photos: [], canvas: { layers: [] } };
-  legacyWishes = wishes.filter((wish) => wish !== storedCanvas);
-  if (!storedCanvas) {
-    const firstNote = legacyWishes.find((wish) => wish.audio);
-    if (firstNote) {
-      draft.audio = firstNote.audio;
-      legacyWishes = legacyWishes.map((wish) => wish === firstNote ? { ...wish, audio: null } : wish);
-    }
-  }
+  const activeId = draft?.id;
+  drafts = wishes.length ? structuredClone(wishes) : [newGiftDraft()];
+  draft = drafts.find(({ id }) => id === activeId) || drafts[0];
   audioStatus.textContent = '';
-  const extraAudio = $('#gift-extra-audio');
-  const olderNotes = legacyWishes.filter((wish) => wish.audio).map(({ audio }, index) => {
-    const player = document.createElement('audio');
-    player.controls = true;
-    player.preload = 'none';
-    player.src = audio;
-    player.setAttribute('aria-label', 'Nota de voz anterior ' + (index + 1));
-    return player;
-  });
-  extraAudio.replaceChildren(...olderNotes);
-  extraAudio.hidden = !olderNotes.length;
   drawGiftDraft();
+}
+
+const deck = mountGiftOptionsDeck($('#gift-options'), {
+  onSelect(id) {
+    if (busy || recorder || editingCanvas) return;
+    const option = drafts.find((item) => item.id === id);
+    if (!option || option === draft) return;
+    draft = option;
+    audioStatus.textContent = '';
+    announce();
+    drawGiftDraft();
+  },
+  onAdd() {
+    if (busy || recorder || editingCanvas || drafts.length >= maxOptions) return;
+    draft = newGiftDraft();
+    drafts.push(draft);
+    audioStatus.textContent = '';
+    announce();
+    drawGiftDraft();
+  },
+  onRemove(id) {
+    if (busy || recorder || editingCanvas) return;
+    const index = drafts.findIndex((item) => item.id === id);
+    if (index < 0 || drafts.length < 2) return;
+    if (hasContent(drafts[index]) && !window.confirm('¿Quitar esta opción de regalo de tu pedido?')) return;
+    drafts.splice(index, 1);
+    if (draft.id === id) draft = drafts[Math.min(index, drafts.length - 1)];
+    audioStatus.textContent = '';
+    announce();
+    drawGiftDraft();
+  }
+});
+
+function renderGiftOptions() {
+  deck.render({
+    options: drafts.map(({ id, photos, audio }) => ({ id, previewUrl: photos[0], hasAudio: Boolean(audio) })),
+    activeId: draft?.id,
+    maxOptions,
+    disabled: busy || Boolean(recorder) || editingCanvas
+  });
 }
 
 function drawGiftDraft() {
@@ -99,6 +125,7 @@ function drawGiftDraft() {
   if (note && audio.getAttribute('src') !== note) audio.src = note;
   if (!note) audio.removeAttribute('src');
   $('#gift-audio').hidden = !note;
+  renderGiftOptions();
 }
 
 function buildParticipantPicker() {
@@ -245,31 +272,24 @@ function announceBusy(active) {
   recordButton.disabled = active || editingCanvas || Boolean(recorder && recorder.media?.state !== 'recording');
   $('#edit-wishes').disabled = active;
   revealButton.disabled = active || !dashboard?.wishes?.some(hasContent) || Boolean(dashboard.recipient);
+  renderGiftOptions();
 }
 
-function importLegacyLayers(scene) {
-  const imported = [];
-  const entries = [];
-  for (const wish of legacyWishes) {
-    const textParts = wish.text.match(/.{1,120}(?:\s|$)|.{1,120}/gsu) ?? [];
-    const layers = [
-      ...textParts.map((part) => part.trim()).filter(Boolean)
-        .map((text) => ({ type: 'text', text, color: '#382b26' })),
-      ...wish.photos.map((src) => ({ type: 'image', src }))
-    ];
-    if (!layers.length || scene.layers.length + entries.length + layers.length > 24) continue;
-    imported.push(wish);
-    entries.push(...layers);
-  }
-  const columns = entries.length <= 2 ? 1 : Math.ceil(Math.sqrt(entries.length));
-  const rows = Math.ceil(entries.length / columns);
-  const scale = Math.min(1, 1.65 / Math.max(columns, rows));
-  for (const [index, layer] of entries.entries()) {
-    const x = ((index % columns) + .5) / columns;
-    const y = (Math.floor(index / columns) + .5) / rows;
-    scene.layers.push({ ...layer, x, y, scale, rotation: 0 });
-  }
-  return imported;
+function initialGiftScene(option) {
+  if (option.canvas) return structuredClone(option.canvas);
+  const textParts = option.text.match(/.{1,120}(?:\s|$)|.{1,120}/gsu) ?? [];
+  const layers = [
+    ...textParts.map((part) => part.trim()).filter(Boolean)
+      .map((text) => ({ type: 'text', text, color: '#382b26' })),
+    ...option.photos.map((src) => ({ type: 'image', src }))
+  ];
+  const columns = layers.length <= 2 ? 1 : Math.ceil(Math.sqrt(layers.length));
+  const rows = Math.ceil(layers.length / columns);
+  return { layers: layers.map((layer, index) => ({
+    ...layer, x: ((index % columns) + .5) / columns,
+    y: (Math.floor(index / columns) + .5) / rows,
+    scale: Math.min(1, 1.65 / Math.max(columns, rows)), rotation: 0
+  })) };
 }
 
 async function editGiftCanvas(origin, files = []) {
@@ -289,20 +309,17 @@ async function editGiftCanvas(origin, files = []) {
       announce('No pudimos abrir las fotos. Prueba con una imagen JPG, PNG o WebP.');
       return;
     }
-    const scene = structuredClone(draft.canvas);
-    const imported = importLegacyLayers(scene);
+    const scene = initialGiftScene(draft);
     const result = await openGiftCanvas(scene, { images, audio: draft.audio });
     if (result) {
       draft.canvas = result.scene;
       draft.photos = result.preview && result.scene.layers.length ? [result.preview] : [];
-      legacyWishes = legacyWishes
-        .map((wish) => imported.includes(wish) ? { ...wish, text: '', photos: [] } : wish)
-        .filter(hasContent);
+      draft.text = '';
       drawGiftDraft();
     }
     if (failedImages) announce('Alguna foto no se pudo abrir. Prueba con una imagen JPG, PNG o WebP.');
   } catch {
-    announce('No pudimos abrir el Canvas. Inténtalo de nuevo.');
+    announce('No pudimos abrir el editor. Inténtalo de nuevo.');
   } finally {
     editingCanvas = false;
     announceBusy(busy);
@@ -473,7 +490,7 @@ function showResult() {
     const item = document.createElement('article');
     item.className = 'recipient-wish';
     const title = document.createElement('h4');
-    title.textContent = wish.isCanvas ? 'Canvas de regalos' : 'Idea ' + (index + 1);
+    title.textContent = 'Opción ' + (index + 1);
     item.append(title);
     if (wish.text) {
       const content = document.createElement('p');
@@ -490,7 +507,7 @@ function showResult() {
     for (const [photoIndex, photo] of wish.photos.entries()) {
       const image = document.createElement('img');
       image.src = photo;
-      image.alt = wish.isCanvas ? (wish.canvasText || 'Canvas de regalos') : 'Foto ' + (photoIndex + 1) + ' de la idea de regalo';
+      image.alt = wish.isCanvas ? (wish.canvasText || 'Pedido de regalo') : 'Foto ' + (photoIndex + 1) + ' de la idea de regalo';
       item.append(image);
     }
     wishes.append(item);
@@ -520,9 +537,9 @@ for (const [button, input] of [[galleryButton, $('#gift-gallery')], [cameraButto
 wishForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (busy || recorder || editingCanvas) return;
-  const wishes = [draft, ...legacyWishes].filter(hasContent);
+  const wishes = drafts.filter(hasContent);
   if (!wishes.length && !dashboard.recipient) {
-    announce('Añade algo a tu Canvas o graba una nota de voz para continuar.');
+    announce('Añade algo en el editor o graba una nota de voz para continuar.');
     canvasButton.focus();
     return;
   }
@@ -555,7 +572,7 @@ changeButton.addEventListener('click', async () => {
     const previousIndex = participants.findIndex(({ id }) => id === dashboard.participant.id);
     dashboard = null;
     draft = null;
-    legacyWishes = [];
+    drafts = [];
     drawGiftDraft();
     dashboardView.hidden = true;
     identityView.hidden = false;

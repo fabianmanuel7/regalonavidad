@@ -8,6 +8,7 @@
   <title>Amigo Secreto Familiar</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/gift-canvas.css">
+  <link rel="stylesheet" href="/gift-options-deck.css">
 </head>
 <body>
   <main class="app-shell">
@@ -51,6 +52,7 @@
         <section id="wishes-view" class="wishes-screen" aria-labelledby="wish-heading" hidden>
           <h2 id="wish-heading" tabindex="-1">¿Qué quieres de regalo?</h2>
           <form id="wish-form">
+            <div id="gift-options"></div>
             <div class="gift-actions">
               <button id="record-gift" class="gift-action" type="button">
                 <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -74,7 +76,7 @@
                 <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M24 6a18 18 0 1 0 0 36h2a4 4 0 0 0 2.7-7l-.4-.4a3 3 0 0 1 2.1-5.1H34a8 8 0 0 0 8-8C42 13 34 6 24 6Z"/><path d="M14 23h.1M18 15h.1M27 13h.1M34 18h.1" stroke-width="4.5"/>
                 </svg>
-                <span>Ir al Canvas</span>
+                <span>Ir al editor</span>
               </button>
             </div>
             <input id="gift-gallery" type="file" accept="image/*" multiple hidden>
@@ -84,8 +86,7 @@
               <audio id="gift-audio-preview" controls preload="none" aria-label="Nota de voz"></audio>
               <button id="remove-gift-audio" class="text-button" type="button">Quitar audio</button>
             </div>
-            <div id="gift-extra-audio" class="gift-extra-audio" hidden></div>
-            <img id="gift-preview" class="gift-preview" alt="Vista previa de tu Canvas de regalos" hidden>
+            <img id="gift-preview" class="gift-preview" alt="Vista previa de esta opción de regalo" hidden>
             <div class="gift-footer">
               <button id="save-wishes" class="button-primary" type="submit">Guardar y continuar <span aria-hidden="true">→</span></button>
             </div>
