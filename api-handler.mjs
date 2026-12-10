@@ -176,7 +176,7 @@ async function participantForSession(store, participants, token) {
   return participantId;
 }
 
-export function createApi(store, { secureCookies = false, giftAlerts, defer = () => {}, participants = PARTICIPANTS, cookieName = COOKIE, deviceNotice = false } = {}) {
+export function createApi(store, { secureCookies = false, giftAlerts, defer = () => {}, participants = PARTICIPANTS, cookieName = COOKIE, deviceNotice = false, drawAssignments } = {}) {
   const cookieOptions = `Path=/; HttpOnly; SameSite=Lax${secureCookies ? '; Secure' : ''}`;
   const dataForRequest = store.forRequest ?? (() => createStateAccess(store));
   return async function handleApi(req, res, pathname) {
@@ -254,7 +254,7 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
 
       if (req.method === 'POST' && pathname === '/api/reveal') {
         const participantId = await participantForSession(data, participants, token);
-        const recipientId = await data.reveal(participantId, () => makeAssignments(participants));
+        const recipientId = await data.reveal(participantId, drawAssignments ?? (() => makeAssignments(participants)));
         return send(res, 200, await dashboard(data, participants, participantId, { recipientId }));
       }
 

@@ -1,0 +1,77 @@
+import { randomInt } from 'node:crypto';
+
+export function normalizeDrawPolicy(people, value) {
+  const ids = new Set(people.map(p => p.id));
+  if (!value || !Array.isArray(value.blockedPairs) || !Array.isArray(value.halfChanceGroups) ||
+      value.blockedPairs.length > 100 || value.halfChanceGroups.length > 5) {
+    throw new Error('Invalid draw policy');
+  }
+  const used = new Set();
+  for (const pair of value.blockedPairs) {
+    if (!Array.isArray(pair) || pair.length !== 2 || pair[0] === pair[1] ||
+        pair.some(id => !ids.has(id))) throw new Error('Invalid blocked pair');
+  }
+  for (const group of value.halfChanceGroups) {
+    if (!Array.isArray(group) || group.length < 2 || group.length > ids.size - 2) {
+      throw new Error('Invalid draw group');
+    }
+    for (const id of group) {
+      if (!ids.has(id) || used.has(id)) throw new Error('Invalid or repeated draw-group member');
+      used.add(id);
+    }
+  }
+  return { blockedPairs: value.blockedPairs, halfChanceGroups: value.halfChanceGroups };
+}
+
+export function createDrawSampler(people, value, pick = randomInt) {
+  const { blockedPairs, halfChanceGroups } = normalizeDrawPolicy(people, value);
+  const ids = people.map(p => p.id);
+  const n = ids.length;
+  const index = new Map(ids.map((id, i) => [id, i]));
+  const allowed = ids.map((_, i) => Uint8Array.from(ids, (_, j) => Number(i !== j)));
+  for (const [a, b] of blockedPairs) {
+    allowed[index.get(a)][index.get(b)] = 0;
+    allowed[index.get(b)][index.get(a)] = 0;
+  }
+  const flags = new Uint8Array(n);
+  halfChanceGroups.forEach((group, g) => group.forEach(id => { flags[index.get(id)] = 1 << g; }));
+  // The order improves early rejection, without affecting the probability of a permutation.
+  const givers = ids.map((_, i) => i).sort((a, b) =>
+    allowed[a].reduce((x, y) => x + y, 0) - allowed[b].reduce((x, y) => x + y, 0));
+  const pool = new Uint8Array(n);
+  const chosen = new Uint8Array(n);
+
+  function uniform(want = -1) {
+    attempts: for (let attempt = 0; attempt < 250_000; attempt++) {
+      for (let i = 0; i < n; i++) pool[i] = i;
+      let mask = 0;
+      for (let i = 0; i < n; i++) {
+        const j = pick(i, n);
+        const giver = givers[i];
+        const recipient = pool[j];
+        if (!allowed[giver][recipient]) continue attempts;
+        mask |= flags[giver] & flags[recipient];
+        if (want >= 0 && (mask & ~want)) continue attempts;
+        pool[j] = pool[i];
+        chosen[giver] = recipient;
+      }
+      if (want < 0 || mask === want) {
+        return { mask, assignments: Object.fromEntries(ids.map((id, i) => [id, ids[chosen[i]]])) };
+      }
+    }
+    throw new Error('No eligible draw found');
+  }
+
+  return {
+    draw() {
+      const base = uniform();
+      let target = base.mask;
+      // Thin the events binary per group, then sample within the new stratum.
+      // This halves each marginal exactly, even when events aren't independent.
+      for (let bit = 1; bit <= base.mask; bit <<= 1) {
+        if ((base.mask & bit) && pick(0, 2) === 0) target &= ~bit;
+      }
+      return target === base.mask ? base.assignments : uniform(target).assignments;
+    }
+  };
+}

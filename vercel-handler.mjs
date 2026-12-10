@@ -3,6 +3,7 @@ import { createGiftAlerts } from './gift-alerts.mjs';
 import { createApi } from './api-handler.mjs';
 import { createBlobStore } from './blob-store.mjs';
 import { createFamilyRoster, FAMILY_STATE_PATH } from './family-roster.mjs';
+import { createLiveDrawConfig, LIVE_STATE } from './live-draw-config.mjs';
 
 export function blobStatePath({ VERCEL_ENV, VERCEL_URL, VERCEL_GIT_COMMIT_SHA }) {
   if (VERCEL_ENV === 'production') return 'regalonavidad/production/state.json';
@@ -25,7 +26,9 @@ const handleDemo = createApi(createBlobStore(statePath), {
 });
 
 const family = createFamilyRoster();
+const liveDraw = createLiveDrawConfig();
 let handleFamily;
+let handleLive;
 
 export function endpoint(pathname) {
   return async (req, res) => {
@@ -33,7 +36,21 @@ export function endpoint(pathname) {
       if (pathname === '/api/family-install') return await family.install(req, res);
       if (pathname === '/api/family-portrait') return await family.portrait(req, res);
       const participants = await family.roster();
+      if (pathname === '/api/family-draw-install') return await liveDraw.install(req, res, participants);
       if (!participants) return await handleDemo(req, res, pathname);
+      const configured = pathname === '/api/participants' ? null : await liveDraw.read(participants);
+      if (configured) {
+        handleLive ??= createApi(createBlobStore(LIVE_STATE, undefined, participants), {
+          participants,
+          cookieName: 'santa_family_live_2026',
+          deviceNotice: true,
+          secureCookies: true,
+          giftAlerts: createGiftAlerts(LIVE_STATE),
+          drawAssignments: configured.draw,
+          defer: waitUntil
+        });
+        return await handleLive(req, res, pathname);
+      }
       handleFamily ??= createApi(createBlobStore(FAMILY_STATE_PATH, undefined, participants), {
         participants,
         cookieName: 'santa_family_2026',
