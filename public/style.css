@@ -161,7 +161,7 @@ button { color: inherit; }
 .card { border: 1px solid #e7e0d2; border-radius: 3px; background: rgba(255, 253, 247, .8); box-shadow: 0 10px 35px rgba(44, 50, 37, .045); }
 .dashboard-view[data-step='wishes'] .dashboard-heading { width: min(100%, 38rem); align-items: center; margin-bottom: 14px; }
 .dashboard-view[data-step='wishes'] .dashboard-heading h1 { margin: 0; font-size: clamp(1.4rem, 5.6vw, 2rem); }
-#gift-options { margin: 1.4rem auto 0; width: min(100%, 31rem); }
+#gift-options { margin: .4rem auto 0; width: min(100%, 31rem); }
 .wishes-screen { width: min(100%, 38rem); margin-inline: auto; text-align: center; }
 .wishes-screen h2 {
   max-width: 14ch;

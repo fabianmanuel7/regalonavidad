@@ -52,7 +52,6 @@
         <section id="wishes-view" class="wishes-screen" aria-labelledby="wish-heading" hidden>
           <h2 id="wish-heading" tabindex="-1">¿Qué quieres de regalo?</h2>
           <form id="wish-form">
-            <div id="gift-options"></div>
             <div class="gift-actions">
               <button id="record-gift" class="gift-action" type="button">
                 <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -86,7 +85,7 @@
               <audio id="gift-audio-preview" controls preload="none" aria-label="Nota de voz"></audio>
               <button id="remove-gift-audio" class="text-button" type="button">Quitar audio</button>
             </div>
-            <img id="gift-preview" class="gift-preview" alt="Vista previa de esta opción de regalo" hidden>
+            <div id="gift-options"></div>
             <div class="gift-footer">
               <button id="save-wishes" class="button-primary" type="submit">Guardar y continuar <span aria-hidden="true">→</span></button>
             </div>

@@ -114,12 +114,6 @@ function renderGiftOptions() {
 }
 
 function drawGiftDraft() {
-  const preview = $('#gift-preview');
-  const image = draft?.photos[0];
-  if (image && preview.getAttribute('src') !== image) preview.src = image;
-  if (!image) preview.removeAttribute('src');
-  preview.hidden = !image;
-
   const audio = $('#gift-audio-preview');
   const note = draft?.audio;
   if (note && audio.getAttribute('src') !== note) audio.src = note;
