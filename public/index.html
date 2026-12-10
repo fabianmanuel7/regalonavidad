@@ -107,11 +107,11 @@
           <section class="card draw-card" aria-labelledby="draw-heading">
             <div class="draw-decoration" aria-hidden="true">✦</div>
             <h2 id="draw-heading" tabindex="-1"><span id="draw-person"></span>, te tocó <span id="recipient-name" class="draw-name" data-hidden-name="true" aria-label="por revelar">•••••</span></h2>
-            <div class="roulette-wrap">
-              <div class="wheel-pointer" aria-hidden="true"></div>
-              <div id="wheel" class="wheel" aria-label="Ruleta del amigo secreto">
-                <div id="wheel-labels" class="wheel-labels"></div>
-                <div class="wheel-hub" aria-hidden="true"><span>✦</span></div>
+            <div id="gift-reel" class="gift-reel" data-state="idle" aria-hidden="true">
+              <div class="gift-reel-kicker"><span>✦</span> Amigo secreto</div>
+              <div class="gift-reel-window">
+                <div class="gift-reel-clip"><div id="gift-reel-track" class="gift-reel-track"></div></div>
+                <div class="gift-reel-marker"></div>
               </div>
             </div>
             <button id="reveal-button" class="button-light" type="button"><span aria-hidden="true">✦</span> Girar la ruleta</button>

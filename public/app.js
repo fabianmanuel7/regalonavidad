@@ -3,6 +3,7 @@ import { mountGiftOptionsDeck } from './gift-options-deck.js';
 import { renderGiftDescription } from './gift-links.js';
 import { createGiftAlert } from './gift-alert.js';
 import { createGiftPhotoViewer } from './gift-photo-viewer.js';
+import { createGiftReel } from './gift-reel.js';
 
 const $ = (selector) => document.querySelector(selector);
 const identityView = $('#identity-view');
@@ -31,9 +32,8 @@ let descriptionOpen = false;
 const canvasButton = $('#open-gift-canvas');
 const saveButton = $('#save-wishes');
 const revealButton = $('#reveal-button');
-const wheel = $('#wheel');
+const giftReel = createGiftReel($('#gift-reel'));
 const showGiftPhoto = createGiftPhotoViewer($('#gift-photo-dialog'));
-const colors = ['#ab3443', '#32594a', '#f4d6a2', '#b94d56', '#517063', '#eac48d', '#84334d', '#f6dda9'];
 let participants = [];
 let selectedParticipant = -1;
 let dashboard;
@@ -41,7 +41,6 @@ let draft;
 let drafts = [];
 const maxOptions = 6;
 let recorder;
-let wheelRotation = 0;
 let busy = false;
 let editingCanvas = false;
 const giftAlert = createGiftAlert({
@@ -277,43 +276,13 @@ identityConfirm.querySelector('form').addEventListener('submit', async (event) =
   }
 });
 
-function buildWheel() {
-  const labels = $('#wheel-labels');
-  labels.replaceChildren();
-  if (!participants.length) return;
-  const arc = 360 / participants.length;
-  wheel.style.background = 'conic-gradient(from ' + (-arc / 2) + 'deg,' +
-    participants.map((_, index) => colors[index % colors.length] +
-      ' ' + index * arc + 'deg ' + (index + 1) * arc + 'deg').join(',') + ')';
-  participants.forEach(({ name }, index) => {
-    const label = document.createElement('span');
-    const angle = index * arc * Math.PI / 180;
-    label.className = 'wheel-label';
-    label.style.left = (50 + Math.sin(angle) * 35) + '%';
-    label.style.top = (50 - Math.cos(angle) * 35) + '%';
-    label.style.color = [2, 5, 7].includes(index % colors.length) ? '#38291e' : '#fffaf0';
-    label.textContent = name;
-    labels.append(label);
-  });
-}
-
-function settleWheel() {
-  wheel.style.transform = 'rotate(' + wheelRotation + 'deg)';
-  wheel.style.setProperty('--label-angle', -wheelRotation + 'deg');
-}
-
 function showDashboard(data) {
   dashboard = data;
   loadGiftDraft(data.wishes);
   identityView.hidden = true;
   dashboardView.hidden = false;
   $('#participant-name').textContent = data.participant.name;
-  wheelRotation = 0;
-  if (data.recipient) {
-    const index = participants.findIndex(({ id }) => id === data.recipient.id);
-    wheelRotation = (360 - index * 360 / participants.length) % 360;
-  }
-  settleWheel();
+  giftReel.show(data.recipient);
   showResult();
   showStep(data.recipient || data.wishes.some(hasContent) ? 'draw' : 'wishes');
 }
@@ -734,38 +703,26 @@ revealButton.addEventListener('click', async () => {
   if (busy || !dashboard) return;
   announce();
   announceBusy(true);
+  const hint = $('#roulette-hint');
+  hint.textContent = 'Preparando el sorteo…';
+  hint.hidden = false;
   try {
     const result = await api('/reveal', 'POST');
-    const index = participants.findIndex(({ id }) => id === result.recipient.id);
-    const target = (360 - index * 360 / participants.length) % 360;
-    const step = (target - wheelRotation % 360 + 360) % 360;
-    const previousRotation = wheelRotation;
-    wheelRotation += 360 * 4 + step;
     const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const hint = $('#roulette-hint');
     hint.textContent = 'La ruleta está girando…';
-    hint.hidden = false;
-    const timing = { duration: motion ? 2300 : 0, easing: 'cubic-bezier(.17,.75,.24,1)' };
-    const animation = wheel.animate(
-      [{ transform: wheel.style.transform }, { transform: 'rotate(' + wheelRotation + 'deg)' }], timing
-    );
-    if (motion) {
-      const pose = angle => ({ transform: 'translate(-50%, -50%) rotate(' + -angle + 'deg)' });
-      for (const label of wheel.querySelectorAll('.wheel-label')) {
-        label.animate([pose(previousRotation), pose(wheelRotation)], timing);
-      }
-    }
-    await animation.finished;
-    settleWheel();
+    await giftReel.spinTo(result.recipient, { motion });
     dashboard = result;
     showResult({ celebrate: motion });
     const heading = $('#draw-heading');
     heading.focus({ preventScroll: true });
     heading.scrollIntoView({ block: 'nearest', behavior: motion ? 'smooth' : 'instant' });
   } catch (error) {
+    hint.hidden = true;
+    giftReel.show(dashboard.recipient);
     announce(error.message);
   } finally {
     announceBusy(false);
+    if (!dashboard.recipient) revealButton.focus({ preventScroll: true });
   }
 });
 
@@ -788,7 +745,7 @@ async function start() {
   try {
     ({ participants } = await api('/participants'));
     buildParticipantPicker();
-    buildWheel();
+    giftReel.setParticipants(participants);
     try {
       const remembered = await api('/dashboard');
       if (!busy) showDashboard(remembered);
