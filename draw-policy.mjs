@@ -20,6 +20,12 @@ export function normalizeDrawPolicy(people, value) {
       used.add(id);
     }
   }
+  const excludedEdges = value.excludedEdges ?? [];
+  if (!Array.isArray(excludedEdges) || excludedEdges.length > 100) throw new Error('Invalid directed exclusions');
+  for (const pair of excludedEdges) {
+    if (!Array.isArray(pair) || pair.length !== 2 || pair[0] === pair[1] ||
+        pair.some(id => !ids.has(id))) throw new Error('Invalid directed exclusion');
+  }
   const fixedPairs = value.fixedPairs ?? [];
   const fixedGivers = new Set();
   const fixedRecipients = new Set();
@@ -29,17 +35,19 @@ export function normalizeDrawPolicy(people, value) {
     const [a, b] = pair;
     if (!ids.has(a) || !ids.has(b) || a === b || fixedGivers.has(a) || fixedRecipients.has(b) ||
         value.blockedPairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a)) ||
+        excludedEdges.some(([x,y]) => x === a && y === b) ||
         value.halfChanceGroups.some(g => g.includes(a) && g.includes(b))) {
       throw new Error('Pinned assignment contradicts another rule');
     }
     fixedGivers.add(a);
     fixedRecipients.add(b);
   }
-  return { blockedPairs: value.blockedPairs, halfChanceGroups: value.halfChanceGroups, fixedPairs };
+  return { blockedPairs: value.blockedPairs, halfChanceGroups: value.halfChanceGroups, fixedPairs,
+    ...(excludedEdges.length ? { excludedEdges } : {}) };
 }
 
 export function createDrawSampler(people, value, pick = randomInt) {
-  const { blockedPairs, halfChanceGroups, fixedPairs } = normalizeDrawPolicy(people, value);
+  const { blockedPairs, halfChanceGroups, fixedPairs, excludedEdges = [] } = normalizeDrawPolicy(people, value);
   const ids = people.map(p => p.id);
   const n = ids.length;
   const index = new Map(ids.map((id, i) => [id, i]));
@@ -48,6 +56,7 @@ export function createDrawSampler(people, value, pick = randomInt) {
     allowed[index.get(a)][index.get(b)] = 0;
     allowed[index.get(b)][index.get(a)] = 0;
   }
+  for (const [a, b] of excludedEdges) allowed[index.get(a)][index.get(b)] = 0;
   const flags = new Uint8Array(n);
   halfChanceGroups.forEach((group, g) => group.forEach(id => { flags[index.get(id)] = 1 << g; }));
   // The order improves early rejection, without affecting the probability of a permutation.

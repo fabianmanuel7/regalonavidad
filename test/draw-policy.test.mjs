@@ -137,8 +137,9 @@ test('a fresh round retains the private policy and starts with no sessions, wish
   const live = createLiveDrawConfig({ blob, enabled:true,roundKey:publicKey });
   assert.equal((await live.edition(people)).cookieName,'santa_family_live_2026');
   const expectedPolicy=createHash('sha256').update(JSON.stringify({...policy,fixedPairs:[]})).digest('hex');
+  const extraExcludedEdges = [[p(3),p(7)],[p(3),p(10)],[p(3),p(11)]];
   async function reset(stamp) {
-    const data=Buffer.from(JSON.stringify({version:'family-2026-round-2',expectedPolicy:stamp,fixedPairs}));
+    const data=Buffer.from(JSON.stringify({version:'family-2026-round-2',expectedPolicy:stamp,fixedPairs,extraExcludedEdges}));
     const out={};
     await live.install({method:'POST',headers:{},body:{signed:data.toString('base64url'),signature:sign(null,data,privateKey).toString('base64url')}},{
       writeHead(code){out.code=code;},
@@ -149,7 +150,7 @@ test('a fresh round retains the private policy and starts with no sessions, wish
   assert.equal((await reset('wrong')).code,409);
   assert.equal(files.size,2);
   const activated=await reset(expectedPolicy);
-  assert.deepEqual(activated.body,{active:true, profiles:21, startedEmpty:true, verified:true, blockedPairs:18, fixedPairs:2, siblingGroups:3});
+  assert.deepEqual(activated.body,{active:true, profiles:21, startedEmpty:true, verified:true, blockedPairs:18, fixedPairs:2, siblingGroups:3, directedExclusions:3});
   assert.equal(activated.code,201);
   const { cookieName }=await live.edition(people);
   assert.equal(cookieName,'santa_family_round2_2026');
@@ -158,10 +159,26 @@ test('a fresh round retains the private policy and starts with no sessions, wish
   const newDraw=JSON.parse(files.get(keys[0])).assignments;
   assert.equal(new Set(Object.values(newDraw)).size,21);
   for(const [a,b] of fixedPairs) assert.equal(newDraw[a],b);
+  for(const [a,b] of extraExcludedEdges) assert.notEqual(newDraw[a],b);
   for(const [a,b] of Object.entries(newDraw)) {
     assert.notEqual(a,b);
     assert.ok(!forbidden.has(a+':'+b));
   }
   assert.equal(files.get(oldDrawKey),old);
   assert.equal((await reset(expectedPolicy)).code,200);
+});
+
+
+test('one-way exclusions do not forbid the reverse direction', () => {
+  const edges = [[p(11),p(12)],[p(11),p(13)],[p(11),p(14)]];
+  const sampler = createDrawSampler(people,{...policy,excludedEdges:edges},randomForTest(49678));
+  const reversed = new Set();
+  for (let i=0;i<5000;i++) {
+    const a=sampler.draw();
+    for(const [x,y] of edges) {
+      assert.notEqual(a[x],y);
+      if(a[y]===x)reversed.add(y);
+    }
+  }
+  assert.equal(reversed.size,edges.length);
 });

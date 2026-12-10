@@ -8,7 +8,7 @@ const configPath = 'regalonavidad/family-2026-live-config.json';
 const KEY = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAbaujm4I+i/aouVpY+ywrFDQ3XYRDd1Owz7aFKAkl+50=\n-----END PUBLIC KEY-----\n";
 const PRESET_KEY = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA7TOl54mbY8mzOhySH1HhKom2FAQE5HlUW7k3xiugkKU=\n-----END PUBLIC KEY-----\n";
 const DRAW_PATH = LIVE_STATE.replace(/\.json$/, '') + '-v2/draw.json';
-const ROUND_KEY = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA23SaMMVWPqE++E72w0Fr+V1pQakBaQvYLtdLDjQMsAI=\n-----END PUBLIC KEY-----\n";
+const ROUND_KEY = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAVjFnY9lmCAmpczWQ1NJeHzO6Z23JKjD1jilPayPuO8k=\n-----END PUBLIC KEY-----\n";
 const ROUND_STATE = 'regalonavidad/family-2026-round-2/state.json';
 const ROUND_CONFIG = 'regalonavidad/family-2026-round-2-config.json';
 const ROUND_DATA_PREFIX = ROUND_STATE.replace(/\.json$/, '') + '-v2/';
@@ -112,7 +112,9 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
     let policy;
     try {
       if (!Array.isArray(data.fixedPairs) || !data.fixedPairs.length) throw new Error('Missing fixed assignments');
-      policy = normalizeDrawPolicy(people, { ...previousPolicy, fixedPairs: data.fixedPairs });
+      if (data.extraExcludedEdges !== undefined && !Array.isArray(data.extraExcludedEdges)) throw new Error('Invalid exclusions');
+      policy = normalizeDrawPolicy(people, { ...previousPolicy, fixedPairs: data.fixedPairs,
+        excludedEdges: [...(previousPolicy.excludedEdges ?? []), ...(data.extraExcludedEdges ?? [])] });
     } catch { return reply(res, 400, { error: 'El ajuste no es compatible.' }); }
 
     const originalDraw = await readPrivate(DRAW_PATH);
@@ -166,7 +168,8 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
     }
     nextRound = { statePath: ROUND_STATE, cookieName: 'santa_family_round2_2026', draw: sampler.draw };
     return reply(res, 201, { active: true, profiles: people.length, startedEmpty: true,
-      verified: true, blockedPairs: policy.blockedPairs.length, fixedPairs: policy.fixedPairs.length, siblingGroups: policy.halfChanceGroups.length });
+      verified: true, blockedPairs: policy.blockedPairs.length, fixedPairs: policy.fixedPairs.length, siblingGroups: policy.halfChanceGroups.length,
+      directedExclusions: policy.excludedEdges?.length ?? 0 });
   }
 
   async function install(req, res, people) {
