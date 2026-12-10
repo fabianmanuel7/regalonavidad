@@ -4,6 +4,7 @@ import { renderGiftDescription } from './gift-links.js';
 import { createGiftAlert } from './gift-alert.js';
 import { createGiftPhotoViewer } from './gift-photo-viewer.js';
 import { createGiftReel } from './gift-reel.js';
+import { celebrateDraw, stopDrawCelebration } from './draw-celebration.js';
 
 const $ = (selector) => document.querySelector(selector);
 const identityView = $('#identity-view');
@@ -32,7 +33,9 @@ let descriptionOpen = false;
 const canvasButton = $('#open-gift-canvas');
 const saveButton = $('#save-wishes');
 const revealButton = $('#reveal-button');
-const giftReel = createGiftReel($('#gift-reel'));
+const reelElement = $('#gift-reel');
+const giftReel = createGiftReel(reelElement);
+const drawCard = reelElement.closest('.draw-card');
 const showGiftPhoto = createGiftPhotoViewer($('#gift-photo-dialog'));
 let participants = [];
 let selectedParticipant = -1;
@@ -288,6 +291,7 @@ function showDashboard(data) {
 }
 
 function showStep(step) {
+  if (step !== 'draw') stopDrawCelebration(drawCard);
   recipientDetailTransition?.skipTransition();
   $(step === 'wishes' ? '#recipient-audio-player' : '#gift-audio-preview').pause();
   dashboardView.dataset.step = step;
@@ -713,6 +717,7 @@ revealButton.addEventListener('click', async () => {
     await giftReel.spinTo(result.recipient, { motion });
     dashboard = result;
     showResult({ celebrate: motion });
+    if (motion) celebrateDraw(drawCard, reelElement);
     const heading = $('#draw-heading');
     heading.focus({ preventScroll: true });
     heading.scrollIntoView({ block: 'nearest', behavior: motion ? 'smooth' : 'instant' });

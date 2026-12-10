@@ -1,4 +1,4 @@
-const SPIN_MS = 3450;
+const SPIN_MS = 4000;
 const CRUISE = .7;
 // Same constant cruise and quadratic brake as the supplied reel demo.
 const CRUISE_DISTANCE = 2 * CRUISE / (1 + CRUISE);
