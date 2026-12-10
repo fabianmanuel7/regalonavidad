@@ -8,7 +8,7 @@ const SESSION_LIFETIME_MS = 2_592_000_000;
 const SESSION_TOKEN = /^[0-9a-f]{64}$/;
 const DRAW_READ_DELAYS = [0, 25, 75, 150, 300, 500];
 
-export function createBlobStore(pathname, blob = { get, put }) {
+export function createBlobStore(pathname, blob = { get, put }, participants = PARTICIPANTS) {
   const prefix = pathname.replace(/\.json$/, '') + '-v2';
   const drawPath = `${prefix}/draw.json`;
   const wishPath = (id) => `${prefix}/wishes/${id}.json`;
@@ -106,7 +106,7 @@ export function createBlobStore(pathname, blob = { get, put }) {
 
     async function giverFor(recipient) {
       const assignments = await readAssignments();
-      const giver = PARTICIPANTS.find(({ id }) => recipientInDraw(assignments, id) === recipient)?.id;
+      const giver = participants.find(({ id }) => recipientInDraw(assignments, id) === recipient)?.id;
       return giver && await readRevealed(giver) ? giver : null;
     }
 

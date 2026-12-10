@@ -20,7 +20,7 @@ export function createGiftReel(reel) {
   let cards = [];
   let selectedId;
 
-  function makeCard({ id, name }) {
+  function makeCard({ id, name, portraitUrl }) {
     const card = document.createElement('div');
     card.className = 'gift-reel-card';
     card.dataset.participantId = id;
@@ -38,7 +38,7 @@ export function createGiftReel(reel) {
       image.decoding = 'async';
       image.draggable = false;
       image.addEventListener('error', () => image.remove(), { once: true });
-      image.src = `/avatars/${id}.svg`;
+      image.src = portraitUrl === '/api/family-portrait?id=' + id ? portraitUrl : `/avatars/${id}.svg`;
       portal.append(image);
     }
     const label = document.createElement('span');
@@ -90,7 +90,7 @@ export function createGiftReel(reel) {
   function runItems(winner) {
     // Keep the visible start unchanged; the remaining decorative passes have
     // no authority over the recipient (which was already chosen by the API).
-    const items = repeatAround(Math.min(2, roster.length - 1));
+    const items = repeatAround(Math.min(2, roster.length - 1), CENTER, Math.max(TRAIL, roster.length - CENTER - 1));
     while (items.length < LEAD) {
       const remaining = roster.filter(({ id }) => id !== items.at(-1)?.id);
       const choices = remaining.length ? remaining : roster;
