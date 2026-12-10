@@ -14,8 +14,9 @@
 }
 .gift-deck-stage[data-has-add="true"] { --fan-add-space: 52px; }
 .gift-deck-rail {
-  --preview-w: clamp(0px, calc(100% - var(--fan-reserved, 14px)), var(--deck-max-preview, 220px));
-  --fan-step: clamp(0px, calc((100% - var(--preview-w) - 14px) / var(--fan-gaps, 1)), 41px);
+  --fan-peek-room: calc(var(--fan-peek-extra, 0px) * (var(--fan-count, 1) - 1));
+  --preview-w: clamp(0px, calc(100% - var(--fan-reserved, 14px) - var(--fan-peek-room)), var(--deck-max-preview, 220px));
+  --fan-step: clamp(0px, calc((100% - var(--preview-w) - 14px) / var(--fan-gaps, 1)), var(--fan-max-step, 41px));
   --fan-width: calc(var(--fan-step) * (var(--fan-count, 1) - 1));
   position: absolute;
   inset: 0 var(--fan-add-space) 0 0;

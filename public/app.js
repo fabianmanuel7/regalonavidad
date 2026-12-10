@@ -282,6 +282,7 @@ function showDashboard(data) {
 }
 
 function showStep(step) {
+  recipientDetailTransition?.skipTransition();
   $(step === 'wishes' ? '#recipient-audio-player' : '#gift-audio-preview').pause();
   dashboardView.dataset.step = step;
   wishesView.hidden = step !== 'wishes';
@@ -520,11 +521,38 @@ function showResult({ celebrate = false } = {}) {
 
 let recipientDeckOwner;
 let recipientOptionIndex = 0;
+let recipientDetailTransition;
+let shownRecipientDetail;
+
+function selectRecipientOption(id) {
+  const current = dashboard?.recipient;
+  const index = Number(id);
+  if (!current?.wishes[index] || index === recipientOptionIndex) return;
+  recipientOptionIndex = index;
+  recipientDetailTransition?.skipTransition();
+  const apply = () => {
+    if (dashboard?.recipient?.id === current.id && recipientOptionIndex === index) renderRecipientOption();
+  };
+  if (!document.startViewTransition || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    apply();
+    return;
+  }
+  // Stop the previous option immediately; only the visual snapshot crossfades.
+  $('#recipient-audio-player').pause();
+  document.documentElement.classList.add('recipient-detail-transition');
+  const transition = document.startViewTransition(apply);
+  transition.ready.catch(() => {}); // Skipping a stale snapshot rejects ready, not the update.
+  recipientDetailTransition = transition;
+  transition.finished.then(clear, clear);
+  function clear() {
+    if (recipientDetailTransition !== transition) return;
+    recipientDetailTransition = undefined;
+    document.documentElement.classList.remove('recipient-detail-transition');
+  }
+}
+
 const recipientDeck = mountGiftOptionsDeck($('#recipient-options-deck'), {
-  onSelect(id) {
-    recipientOptionIndex = Number(id);
-    renderRecipientOption();
-  },
+  onSelect: selectRecipientOption,
   onOpen(id) {
     const wish = dashboard?.recipient?.wishes[Number(id)];
     if (wish?.photos[0]) showGiftPhoto(wish.photos[0], wish.canvasText || 'Imagen de la opción ' + (Number(id) + 1));
@@ -550,7 +578,18 @@ function renderRecipientOption() {
     activeId: String(recipientOptionIndex),
     readOnly: true
   });
+  // Don't rebuild or animate the active detail when only a different option changed in the background.
+  const previous = shownRecipientDetail;
+  shownRecipientDetail = { recipientId: recipient?.id, index: recipientOptionIndex, wish };
+  if (previous && previous.recipientId === recipient?.id && previous.index === recipientOptionIndex) {
+    if (previous.wish === wish || (previous.wish && wish &&
+        previous.wish.id === wish.id && previous.wish.text === wish.text &&
+        previous.wish.photos.length === wish.photos.length &&
+        previous.wish.photos.every((photo, index) => photo === wish.photos[index]))) return;
+  }
+  const focused = details.contains(document.activeElement);
   details.replaceChildren();
+  if (focused) $('#recipient-options-deck .gift-deck-card[aria-pressed="true"]')?.focus({ preventScroll: true });
   if (!recipient) return;
   if (!wish) {
     const pending = document.createElement('p');

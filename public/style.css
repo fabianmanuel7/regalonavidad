@@ -335,7 +335,14 @@ button { color: inherit; }
 #recipient-options-deck {
   --fan-tilt-factor: 1.8;
   --fan-pivot: 70%;
-  width: min(100%, 34rem); margin-inline: auto;
+  --fan-peek-extra: clamp(2px, .7vw, 5px);
+  --fan-max-step: 46px;
+  /* Borrow only 7px of the result panel's side padding, not the editor's. */
+  width: min(calc(100% + 14px), 35rem);
+  position: relative;
+  margin-inline: 0;
+  left: 50%;
+  transform: translateX(-50%);
 }
 #recipient-options-deck .gift-deck-card:focus-visible { outline-color: #fff3ce; box-shadow: 0 0 0 3px #55343a; }
 #recipient-options-deck .gift-deck-title { color: #f7e4bf; }
@@ -366,3 +373,33 @@ button { color: inherit; }
 .gift-photo-fit { min-width: 100%; min-height: 100%; width: max-content; display: grid; place-items: center; }
 .gift-photo-fit img { display: block; max-width: none; height: auto; }
 @media (prefers-reduced-motion: reduce) { .draw-name-revealed { animation: none; } }
+
+/* Short opt-in fades; visibility and focus still follow the native controls. */
+@media (prefers-reduced-motion: no-preference) {
+  #recipient-result, #roulette-hint, #recipient-audio-note {
+    transition: opacity 180ms ease, display 180ms allow-discrete;
+  }
+  #recipient-result[hidden], #roulette-hint[hidden], #recipient-audio-note[hidden] {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  @starting-style {
+    #recipient-result:not([hidden]), #roulette-hint:not([hidden]), #recipient-audio-note:not([hidden]) { opacity: 0; }
+  }
+
+  .recipient-wish, .pending-wish { animation: gift-detail-appear 180ms ease-out both; }
+  .gift-photo-dialog[open], .gift-photo-dialog[open]::backdrop {
+    animation: gift-detail-appear 180ms ease-out both;
+  }
+
+  /* Capture only the affected panels; the animated deck and its focus stay live. */
+  html.recipient-detail-transition { view-transition-name: none; }
+  .recipient-detail-transition #recipient-wishes { view-transition-name: gift-details; }
+  .recipient-detail-transition #recipient-audio-note { view-transition-name: gift-audio; }
+  .recipient-detail-transition #recipient-audio-note[hidden] { transition: none; }
+  .recipient-detail-transition .recipient-wish { animation: none; }
+  ::view-transition { pointer-events: none; }
+  ::view-transition-group(gift-details), ::view-transition-group(gift-audio) { animation-duration: 180ms; }
+}
+@keyframes gift-detail-appear { from { opacity: 0; } to { opacity: 1; } }
