@@ -332,7 +332,11 @@ button { color: inherit; }
   padding: 0; border: 0; border-radius: 6px; overflow: hidden; background: none; cursor: zoom-in;
 }
 .recipient-wish .recipient-photo-button img { display: block; width: auto; height: auto; max-width: 100%; margin: 0 auto; }
-#recipient-options-deck { width: min(100%, 34rem); margin-inline: auto; }
+#recipient-options-deck {
+  --fan-tilt-factor: 1.8;
+  --fan-pivot: 70%;
+  width: min(100%, 34rem); margin-inline: auto;
+}
 #recipient-options-deck .gift-deck-card:focus-visible { outline-color: #fff3ce; box-shadow: 0 0 0 3px #55343a; }
 #recipient-options-deck .gift-deck-title { color: #f7e4bf; }
 #recipient-options-deck .gift-deck-stage { --deck-max-preview: 345px; height: clamp(196px, 67vw, 340px); }

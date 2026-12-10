@@ -534,6 +534,10 @@ const recipientDeck = mountGiftOptionsDeck($('#recipient-options-deck'), {
 function renderRecipientOption() {
   const recipient = dashboard?.recipient;
   const options = recipient?.wishes ?? [];
+  const title = $('#recipient-options-title');
+  const copy = options.length === 1 ? 'Esta es su única opción' : 'Estas son sus opciones:';
+  title.hidden = options.length === 0;
+  if (!title.hidden && title.textContent !== copy) title.textContent = copy;
   const details = $('#recipient-wishes');
   const note = $('#recipient-audio-note');
   const audio = $('#recipient-audio-player');

@@ -43,8 +43,8 @@
   color: #6f514c;
   box-shadow: 0 2px 5px #6b3e3320;
   /* Move the button itself so its exposed artwork is the actual hit area. */
-  transform: translate(-50%, var(--fan-drop, 0px)) rotate(var(--fan-tilt, 0deg)) scale(.92, .86);
-  transform-origin: 50% 82%;
+  transform: translate(-50%, var(--fan-drop, 0px)) rotate(calc(var(--fan-tilt, 0deg) * var(--fan-tilt-factor, 1))) scale(.92, .86);
+  transform-origin: 50% var(--fan-pivot, 82%);
   animation: deal-card .35s cubic-bezier(.2, 1, .34, 1) both;
   transition: left .34s cubic-bezier(.2, 1, .34, 1),
     width .34s cubic-bezier(.2, 1, .34, 1),
