@@ -1,4 +1,4 @@
-import { verify } from 'node:crypto';
+import { createHash, verify } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { get, list, put } from '@vercel/blob';
 import { createDrawSampler, normalizeDrawPolicy } from './draw-policy.mjs';
@@ -8,6 +8,11 @@ const configPath = 'regalonavidad/family-2026-live-config.json';
 const KEY = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAbaujm4I+i/aouVpY+ywrFDQ3XYRDd1Owz7aFKAkl+50=\n-----END PUBLIC KEY-----\n";
 const PRESET_KEY = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA7TOl54mbY8mzOhySH1HhKom2FAQE5HlUW7k3xiugkKU=\n-----END PUBLIC KEY-----\n";
 const DRAW_PATH = LIVE_STATE.replace(/\.json$/, '') + '-v2/draw.json';
+const ROUND_KEY = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA23SaMMVWPqE++E72w0Fr+V1pQakBaQvYLtdLDjQMsAI=\n-----END PUBLIC KEY-----\n";
+const ROUND_STATE = 'regalonavidad/family-2026-round-2/state.json';
+const ROUND_CONFIG = 'regalonavidad/family-2026-round-2-config.json';
+const ROUND_DATA_PREFIX = ROUND_STATE.replace(/\.json$/, '') + '-v2/';
+const ROUND_DRAW = ROUND_DATA_PREFIX + 'draw.json';
 const LIMIT = 8192;
 
 function reply(res, status, payload) {
@@ -33,8 +38,9 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString());
 }
 
-export function createLiveDrawConfig({ blob = { get, list, put }, enabled = process.env.VERCEL_ENV === 'production', key = KEY, presetKey = PRESET_KEY } = {}) {
+export function createLiveDrawConfig({ blob = { get, list, put }, enabled = process.env.VERCEL_ENV === 'production', key = KEY, presetKey = PRESET_KEY, roundKey = ROUND_KEY } = {}) {
   let configured;
+  let nextRound;
   async function readPrivate(path) {
     const result = await blob.get(path, { access: 'private', useCache: false });
     if (!result) return null;
@@ -84,6 +90,85 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
     }
     return reply(res, 201, { reserved: true, existing: false });
   }
+  async function edition(people) {
+    if (!enabled) return null;
+    if (nextRound) return nextRound;
+    const newer = await readPrivate(ROUND_CONFIG);
+    if (newer) {
+      nextRound = { statePath: ROUND_STATE, cookieName: 'santa_family_round2_2026', draw: createDrawSampler(people, newer.policy).draw };
+      return nextRound;
+    }
+    const original = await read(people);
+    return nextRound ?? (original && { statePath: LIVE_STATE, cookieName: 'santa_family_live_2026', draw: original.draw });
+  }
+
+  async function resetRound(res, people, data) {
+    const previous = await readPrivate(configPath);
+    if (!previous) return reply(res, 409, { error: 'El sorteo anterior no está disponible.' });
+    const previousPolicy = normalizeDrawPolicy(people, previous.policy);
+    const previousHash = createHash('sha256').update(JSON.stringify(previousPolicy)).digest('hex');
+    if (data.expectedPolicy !== previousHash) return reply(res, 409, { error: 'Las reglas anteriores no coinciden.' });
+
+    let policy;
+    try {
+      if (!Array.isArray(data.fixedPairs) || !data.fixedPairs.length) throw new Error('Missing fixed assignments');
+      policy = normalizeDrawPolicy(people, { ...previousPolicy, fixedPairs: data.fixedPairs });
+    } catch { return reply(res, 400, { error: 'El ajuste no es compatible.' }); }
+
+    const originalDraw = await readPrivate(DRAW_PATH);
+    if (!originalDraw || !policy.fixedPairs.every(([a,b]) => originalDraw.assignments?.[a] === b)) {
+      return reply(res, 409, { error: 'Las asignaciones fijas previas no coinciden.' });
+    }
+    const hash = createHash('sha256').update(JSON.stringify(policy)).digest('hex');
+    async function alreadyActive() {
+      const existing = await readPrivate(ROUND_CONFIG);
+      if (!existing) return false;
+      if (existing.hash !== hash) {
+        reply(res, 409, { error: 'Ya hay otra configuración para la ronda.' });
+      } else {
+        reply(res, 200, { active: true, alreadyActive: true, verified: true });
+      }
+      return true;
+    }
+    if (await alreadyActive()) return;
+    const [store, alerts, legacy] = await Promise.all([
+      blob.list({ prefix: ROUND_DATA_PREFIX, limit: 2 }),
+      blob.list({ prefix: ROUND_STATE.replace(/\.json$/, '') + '-push/', limit: 1 }),
+      readPrivate(ROUND_STATE)
+    ]);
+    if (legacy || alerts.blobs.length || store.hasMore || store.blobs.some(b => b.pathname !== ROUND_DRAW)) {
+      return reply(res, 409, { error: 'La nueva ronda ya contiene datos.' });
+    }
+
+    // Prepare the canonical result before exposing the new edition, never a reveal.
+    const sampler = createDrawSampler(people, policy);
+    const existingDraw = await readPrivate(ROUND_DRAW);
+    if (existingDraw && existingDraw.policyHash !== hash) {
+      return reply(res, 409, { error: 'La nueva ronda contiene un sorteo distinto.' });
+    }
+    if (!existingDraw) {
+      try {
+        await blob.put(ROUND_DRAW, JSON.stringify({ assignments: sampler.draw(), policyHash: hash }), {
+          access: 'private', addRandomSuffix: false, allowOverwrite: false, contentType: 'application/json'
+        });
+      } catch (error) {
+        const winner = await readPrivate(ROUND_DRAW);
+        if (winner?.policyHash !== hash) throw error;
+      }
+    }
+    try {
+      await blob.put(ROUND_CONFIG, JSON.stringify({ policy, hash }), {
+        access: 'private', addRandomSuffix: false, allowOverwrite: false, contentType: 'application/json'
+      });
+    } catch (error) {
+      if (await alreadyActive()) return;
+      throw error;
+    }
+    nextRound = { statePath: ROUND_STATE, cookieName: 'santa_family_round2_2026', draw: sampler.draw };
+    return reply(res, 201, { active: true, profiles: people.length, startedEmpty: true,
+      verified: true, blockedPairs: policy.blockedPairs.length, fixedPairs: policy.fixedPairs.length, siblingGroups: policy.halfChanceGroups.length });
+  }
+
   async function install(req, res, people) {
     if (!enabled || req.method !== 'POST' || !people?.length) return reply(res, 404, { error: 'No encontrado.' });
     let data;
@@ -94,7 +179,10 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
       const bytes = Buffer.from(signed, 'base64url');
       data = JSON.parse(bytes.toString());
       const isPreset = data.version === 'family-2026-preset';
-      if (!verify(null, bytes, isPreset ? presetKey : key, Buffer.from(signature, 'base64url'))) throw new Error('Signature');
+      const isReset = data.version === 'family-2026-round-2';
+      const verifier = isReset ? roundKey : isPreset ? presetKey : key;
+      if (!verify(null, bytes, verifier, Buffer.from(signature, 'base64url'))) throw new Error('Signature');
+      if (isReset) return resetRound(res, people, data);
       if (isPreset) return reservePreset(res, people, data.fixedPairs);
       if (data.version !== 'family-2026-live') throw new Error('Edition');
       policy = normalizeDrawPolicy(people, data.policy);
@@ -122,5 +210,5 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
     configured = sampler;
     return reply(res, 201, { active: true, profiles: people.length, startedEmpty: true });
   }
-  return { read, install };
+  return { read, edition, install };
 }
