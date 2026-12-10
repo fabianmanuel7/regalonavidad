@@ -10,6 +10,12 @@ const wishesView = $('#wishes-view');
 const drawView = $('#draw-view');
 const participantsTrack = $('#participants');
 const confirmParticipant = $('#confirm-participant');
+const identityConfirm = $('#identity-confirm');
+const identityConfirmYes = $('#identity-confirm-yes');
+const identityConfirmNo = $('#identity-confirm-no');
+const identityConfirmError = $('#identity-confirm-error');
+let pendingParticipant;
+let checkingSession = true;
 const wishForm = $('#wish-form');
 const recordButton = $('#record-gift');
 const recordLabel = $('#record-label');
@@ -22,7 +28,6 @@ const descriptionPanel = $('#gift-description-panel');
 const descriptionDone = $('#done-gift-description');
 let descriptionOpen = false;
 const canvasButton = $('#open-gift-canvas');
-const changeButton = $('#change-person');
 const saveButton = $('#save-wishes');
 const revealButton = $('#reveal-button');
 const wheel = $('#wheel');
@@ -185,7 +190,7 @@ function highlightParticipant(index) {
   option.setAttribute('aria-selected', 'true');
   participantsTrack.setAttribute('aria-activedescendant', option.id);
   confirmParticipant.setAttribute('aria-label', 'Continuar como ' + participants[index].name);
-  confirmParticipant.disabled = busy;
+  confirmParticipant.disabled = busy || checkingSession;
 }
 
 function centerParticipant(index) {
@@ -221,22 +226,49 @@ participantsTrack.addEventListener('keydown', (event) => {
   }
 });
 
-confirmParticipant.addEventListener('click', async () => {
+confirmParticipant.addEventListener('click', () => {
   updateParticipantSelection();
   const participant = participants[selectedParticipant];
-  if (busy || !participant) return;
+  if (busy || checkingSession || dashboard || !participant || identityConfirm.open) return;
+  pendingParticipant = participant;
+  $('#identity-confirm-name').textContent = participant.name;
+  identityConfirmError.textContent = '';
+  identityConfirmError.hidden = true;
+  identityConfirm.showModal();
+});
+
+identityConfirmNo.addEventListener('click', () => identityConfirm.close());
+identityConfirm.addEventListener('cancel', (event) => {
+  if (busy) event.preventDefault();
+});
+identityConfirm.addEventListener('close', () => {
+  if (identityConfirm.open) return;
+  pendingParticipant = undefined;
+  if (!dashboard) confirmParticipant.focus({ preventScroll: true });
+});
+
+identityConfirm.querySelector('form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (busy || !identityConfirm.open || !pendingParticipant) return;
   busy = true;
-  confirmParticipant.disabled = true;
+  identityConfirmYes.disabled = true;
+  identityConfirmNo.disabled = true;
+  identityConfirmError.hidden = true;
+  identityConfirm.setAttribute('aria-busy', 'true');
   announce();
   try {
-    showDashboard(await api('/session', 'POST', { participantId: participant.id }));
+    const data = await api('/session', 'POST', { participantId: pendingParticipant.id });
+    identityConfirm.close();
+    showDashboard(data);
   } catch (error) {
-    announce(error.message);
-    confirmParticipant.disabled = false;
-    confirmParticipant.focus({ preventScroll: true });
+    identityConfirmError.textContent = error.message;
+    identityConfirmError.hidden = false;
   } finally {
     announceBusy(false);
-    confirmParticipant.disabled = false;
+    identityConfirmYes.disabled = false;
+    identityConfirmNo.disabled = false;
+    identityConfirm.removeAttribute('aria-busy');
+    if (identityConfirm.open) identityConfirmYes.focus();
   }
 });
 
@@ -295,7 +327,6 @@ function announceBusy(active) {
   busy = active;
   const editing = active || Boolean(recorder) || editingCanvas;
   saveButton.disabled = editing;
-  changeButton.disabled = editing;
   galleryButton.disabled = editing;
   descriptionButton.disabled = editing;
   descriptionField.disabled = editing;
@@ -693,30 +724,6 @@ $('#edit-wishes').addEventListener('click', () => {
   showStep('wishes');
 });
 
-changeButton.addEventListener('click', async () => {
-  if (busy || recorder || editingCanvas) return;
-  announce();
-  announceBusy(true);
-  try {
-    await api('/session', 'DELETE');
-    const previousIndex = participants.findIndex(({ id }) => id === dashboard.participant.id);
-    dashboard = null;
-    renderRecipientOption();
-    draft = null;
-    drafts = [];
-    drawGiftDraft();
-    dashboardView.hidden = true;
-    identityView.hidden = false;
-    window.scrollTo(0, 0);
-    centerParticipant(previousIndex);
-    participantsTrack.focus({ preventScroll: true });
-  } catch (error) {
-    announce(error.message);
-  } finally {
-    announceBusy(false);
-  }
-});
-
 revealButton.addEventListener('click', async () => {
   if (busy || !dashboard) return;
   announce();
@@ -782,6 +789,8 @@ async function start() {
     } catch (error) {
       if (error.status !== 401) throw error;
     }
+    checkingSession = false;
+    confirmParticipant.disabled = Boolean(dashboard) || selectedParticipant < 0;
     window.setInterval(refreshRecipient, 35_000);
     document.addEventListener('visibilitychange', refreshRecipient);
   } catch (error) {

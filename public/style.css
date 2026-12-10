@@ -282,7 +282,7 @@ button { color: inherit; }
 }
 @media (max-width: 600px) {
   .welcome-panel { align-self: stretch; }
-  #change-person, .text-button, .button-primary, .button-light { min-height: 44px; }
+  .text-button, .button-primary, .button-light { min-height: 44px; }
   .button-light { width: min(100%, 280px); }
   .recipient-wishes { font-size: 14px; }
 }
@@ -403,3 +403,27 @@ button { color: inherit; }
   ::view-transition-group(gift-details), ::view-transition-group(gift-audio) { animation-duration: 180ms; }
 }
 @keyframes gift-detail-appear { from { opacity: 0; } to { opacity: 1; } }
+
+.identity-confirm {
+  width: min(calc(100% - 32px), 26rem);
+  max-width: none;
+  margin: auto;
+  padding: clamp(20px, 6vw, 30px);
+  border: 1px solid #ddcabb;
+  border-radius: 10px;
+  background: #fcf8ee;
+  color: var(--forest-deep);
+  box-shadow: 0 16px 48px #14291f4d;
+}
+.identity-confirm::backdrop { background: #14291fb0; }
+.identity-confirm h2 { margin: 0; font: 600 clamp(1.35rem, 5.5vw, 1.75rem)/1.15 var(--serif); }
+#identity-confirm-name { color: var(--berry); overflow-wrap: anywhere; }
+.identity-confirm p { margin: .65rem 0 0; font-size: .94rem; line-height: 1.5; }
+.identity-confirm .identity-confirm-error { color: var(--berry); }
+.identity-confirm-actions { display: flex; gap: .7rem; justify-content: flex-end; flex-wrap: wrap; margin-top: 1.1rem; }
+.identity-confirm-actions button { margin: 0; min-height: 44px; min-width: 64px; justify-content: center; font-size: .88rem; }
+.identity-confirm-actions .text-button { padding-inline: .8rem; }
+.identity-confirm-actions button:focus-visible { outline: 2px solid var(--berry); outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .identity-confirm[open], .identity-confirm[open]::backdrop { animation: gift-detail-appear 160ms ease-out both; }
+}
