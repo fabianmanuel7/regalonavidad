@@ -1,5 +1,5 @@
 /** Show every gift in a single hand with the selected card lifted in front. */
-export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove } = {}) {
+export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove, onOpen } = {}) {
   const doc = container.ownerDocument;
   function el(tag, part, text) {
     const node = doc.createElement(tag);
@@ -50,10 +50,13 @@ export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove } = 
       image.hidden = true;
       placeholder.hidden = false;
     });
-    button.append(image, placeholder, number);
-    button.addEventListener('click', () => onSelect?.(id));
+    const zoom = el('span', 'zoom', '⊕ Ampliar');
+    zoom.setAttribute('aria-hidden', 'true');
+    zoom.hidden = true;
+    button.append(image, placeholder, number, zoom);
+    button.addEventListener('click', () => activeId === id && onOpen && image.hasAttribute('src') ? onOpen(id) : onSelect?.(id));
     rail.append(button);
-    return { button, image, placeholder, number, preview: undefined };
+    return { button, image, placeholder, number, zoom, preview: undefined };
   }
 
   return {
@@ -75,7 +78,7 @@ export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove } = 
       const gaps = Math.max(0, options.length - 1);
       rail.style.setProperty('--fan-gaps', String(Math.max(1, gaps)));
       rail.style.setProperty('--fan-count', String(options.length));
-      rail.style.setProperty('--fan-reserved', (14 + 22 * gaps) + 'px');
+      rail.style.setProperty('--fan-reserved', (14 + 26 * gaps) + 'px');
       options.forEach((option, index) => {
         if (!cards.has(option.id)) cards.set(option.id, makeCard(option.id));
         const card = cards.get(option.id);
@@ -86,15 +89,16 @@ export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove } = 
         card.button.dataset.side = String(side);
         card.button.style.setProperty('--fan-index', String(index));
         card.button.style.setProperty('--fan-depth', String(options.length + 1 - distance));
-        card.button.style.setProperty('--fan-tilt', side * Math.min(3.6, 1.05 + distance * .5) + 'deg');
-        card.button.style.setProperty('--fan-drop', Math.min(7, distance * 1.3) + 'px');
+        card.button.style.setProperty('--fan-tilt', side * Math.min(8, 4.5 + distance * .8) + 'deg');
+        card.button.style.setProperty('--fan-drop', Math.min(13, distance * 2.2) + 'px');
         card.button.disabled = disabled;
         card.button.setAttribute('aria-pressed', String(offset === 0));
-        card.button.setAttribute('aria-label', name);
+        const canZoom = offset === 0 && Boolean(onOpen && option.previewUrl);
+        card.button.setAttribute('aria-label', canZoom ? name + ': ampliar imagen' : name);
+        card.button.dataset.zoom = String(canZoom);
+        card.zoom.hidden = !canZoom;
         card.number.textContent = String(index + 1);
-        const description = typeof option.description === 'string' ? option.description.trim() : '';
-        card.placeholder.dataset.description = String(Boolean(description));
-        const placeholder = description || (option.hasAudio ? 'Nota de voz' : 'Vista previa');
+        const placeholder = option.hasAudio ? 'Nota de voz' : 'Vista previa';
         if (card.placeholder.textContent !== placeholder) card.placeholder.textContent = placeholder;
         const preview = option.previewUrl || null;
         if (preview !== card.preview) {

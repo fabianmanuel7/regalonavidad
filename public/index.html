@@ -91,6 +91,10 @@
               <button id="remove-gift-audio" class="text-button" type="button">Quitar audio</button>
             </div>
             <div id="gift-options"></div>
+            <div id="gift-description-preview" class="wish-description gift-description-preview" hidden>
+              <p class="wish-description-label">Texto y enlaces</p>
+              <p id="gift-description-summary"></p>
+            </div>
             <div class="gift-footer">
               <button id="save-wishes" class="button-primary" type="submit">Guardar y continuar <span aria-hidden="true">→</span></button>
             </div>
@@ -103,7 +107,7 @@
           </div>
           <section class="card draw-card" aria-labelledby="draw-heading">
             <div class="draw-decoration" aria-hidden="true">✦</div>
-            <h2 id="draw-heading" tabindex="-1">¿A quién te toca?</h2>
+            <h2 id="draw-heading" tabindex="-1"><span id="draw-person"></span>, te tocó <span id="recipient-name" class="draw-name" data-hidden-name="true" aria-label="por revelar">•••••</span></h2>
             <div class="roulette-wrap">
               <div class="wheel-pointer" aria-hidden="true"></div>
               <div id="wheel" class="wheel" aria-label="Ruleta del amigo secreto">
@@ -114,8 +118,12 @@
             <button id="reveal-button" class="button-light" type="button"><span aria-hidden="true">✦</span> Girar la ruleta</button>
             <p id="roulette-hint" class="roulette-hint" role="status" hidden></p>
             <div id="recipient-result" class="recipient-result" hidden>
-              <div class="result-overline">TE TOCA REGALAR A</div>
-              <div id="recipient-name" class="recipient-name"></div>
+              <h3 class="recipient-options-title">Estas son sus opciones:</h3>
+              <div id="recipient-audio-note" class="recipient-audio-note" hidden>
+                <span class="recipient-audio-pill"><span aria-hidden="true">♫</span> Nota de voz</span>
+                <audio id="recipient-audio-player" controls preload="none" aria-label="Nota de voz de esta opción"></audio>
+              </div>
+              <div id="recipient-options-deck"></div>
               <div id="recipient-wishes" class="recipient-wishes"></div>
             </div>
           </section>
@@ -124,6 +132,19 @@
     </section>
   </main>
 
+  <dialog id="gift-photo-dialog" class="gift-photo-dialog" aria-labelledby="gift-photo-title">
+    <div class="gift-photo-viewer">
+      <div class="gift-photo-bar">
+        <h2 id="gift-photo-title">Vista ampliada</h2>
+        <button id="gift-photo-less" type="button" aria-label="Reducir zoom">−</button>
+        <button id="gift-photo-more" type="button" aria-label="Aumentar zoom">+</button>
+        <button id="gift-photo-close" type="button" aria-label="Cerrar imagen" autofocus>×</button>
+      </div>
+      <div id="gift-photo-frame" class="gift-photo-frame" tabindex="0" aria-label="Imagen ampliada, desplázate para ver los detalles">
+        <div class="gift-photo-fit"><img id="gift-photo-full" alt=""></div>
+      </div>
+    </div>
+  </dialog>
   <script type="module" src="/app.js"></script>
 </body>
 </html>

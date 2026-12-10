@@ -1,6 +1,7 @@
 import { openGiftCanvas } from './gift-canvas.js';
 import { mountGiftOptionsDeck } from './gift-options-deck.js';
 import { renderGiftDescription } from './gift-links.js';
+import { createGiftPhotoViewer } from './gift-photo-viewer.js';
 
 const $ = (selector) => document.querySelector(selector);
 const identityView = $('#identity-view');
@@ -25,6 +26,7 @@ const changeButton = $('#change-person');
 const saveButton = $('#save-wishes');
 const revealButton = $('#reveal-button');
 const wheel = $('#wheel');
+const showGiftPhoto = createGiftPhotoViewer($('#gift-photo-dialog'));
 const colors = ['#ab3443', '#32594a', '#f4d6a2', '#b94d56', '#517063', '#eac48d'];
 let participants = [];
 let selectedParticipant = -1;
@@ -115,7 +117,7 @@ const deck = mountGiftOptionsDeck($('#gift-options'), {
 
 function renderGiftOptions() {
   deck.render({
-    options: drafts.map(({ id, photos, audio, text }) => ({ id, previewUrl: photos[0], hasAudio: Boolean(audio), description: text.trim() })),
+    options: drafts.map(({ id, photos, audio }) => ({ id, previewUrl: photos[0], hasAudio: Boolean(audio) })),
     activeId: draft?.id,
     maxOptions,
     disabled: busy || Boolean(recorder) || editingCanvas
@@ -126,7 +128,11 @@ function renderDescription() {
   descriptionField.value = draft?.text || '';
   descriptionPanel.hidden = !descriptionOpen;
   descriptionButton.setAttribute('aria-expanded', String(descriptionOpen));
-  descriptionButton.querySelector('span').textContent = draft?.text.trim() ? 'Editar texto o enlaces' : 'Añadir texto o enlaces';
+  const text = draft?.text.trim() || '';
+  descriptionButton.querySelector('span').textContent = text ? 'Editar texto o enlaces' : 'Añadir texto o enlaces';
+  const summary = $('#gift-description-preview');
+  summary.hidden = descriptionOpen || !text;
+  renderGiftDescription($('#gift-description-summary'), text);
 }
 
 function drawGiftDraft() {
@@ -474,7 +480,7 @@ async function recordAudio() {
   }
 }
 
-function showResult() {
+function showResult({ celebrate = false } = {}) {
   const hint = $('#roulette-hint');
   const result = $('#recipient-result');
   const recipient = dashboard.recipient;
@@ -482,43 +488,88 @@ function showResult() {
   revealButton.hidden = Boolean(recipient);
   announceBusy(busy);
   hint.hidden = true;
+  $('#draw-person').textContent = dashboard.participant.name;
+  const name = $('#recipient-name');
+  const changedName = name.textContent !== recipient?.name;
+  name.textContent = recipient?.name || '•••••';
+  name.dataset.hiddenName = String(!recipient);
+  if (recipient) name.removeAttribute('aria-label');
+  else name.setAttribute('aria-label', 'por revelar');
+  if (changedName) name.classList.toggle('draw-name-revealed', celebrate && Boolean(recipient));
+  if (recipient?.id !== recipientDeckOwner) {
+    recipientDeckOwner = recipient?.id;
+    recipientOptionIndex = 0;
+  }
+  renderRecipientOption();
+}
+
+let recipientDeckOwner;
+let recipientOptionIndex = 0;
+const recipientDeck = mountGiftOptionsDeck($('#recipient-options-deck'), {
+  onSelect(id) {
+    recipientOptionIndex = Number(id);
+    renderRecipientOption();
+  },
+  onOpen(id) {
+    const wish = dashboard?.recipient?.wishes[Number(id)];
+    if (wish?.photos[0]) showGiftPhoto(wish.photos[0], wish.canvasText || 'Imagen de la opción ' + (Number(id) + 1));
+  }
+});
+
+function renderRecipientOption() {
+  const recipient = dashboard?.recipient;
+  const options = recipient?.wishes ?? [];
+  const details = $('#recipient-wishes');
+  const note = $('#recipient-audio-note');
+  const audio = $('#recipient-audio-player');
+  recipientOptionIndex = Math.min(recipientOptionIndex, Math.max(0, options.length - 1));
+  const wish = options[recipientOptionIndex];
+  note.hidden = !wish?.audio;
+  if (!wish?.audio && audio.hasAttribute('src')) audio.removeAttribute('src');
+  if (wish?.audio && audio.getAttribute('src') !== wish.audio) audio.src = wish.audio;
+  recipientDeck.render({
+    options: options.map(({ photos, audio }, index) => ({ id: String(index), previewUrl: photos[0], hasAudio: Boolean(audio) })),
+    activeId: String(recipientOptionIndex),
+    readOnly: true
+  });
+  details.replaceChildren();
   if (!recipient) return;
-  $('#recipient-name').textContent = recipient.name;
-  const wishes = $('#recipient-wishes');
-  wishes.replaceChildren();
-  if (!recipient.wishes.length) {
+  if (!wish) {
     const pending = document.createElement('p');
     pending.className = 'pending-wish';
     pending.textContent = recipient.name + ' aún no ha elegido su regalo. Puedes volver a consultar su pedido más tarde.';
-    wishes.append(pending);
+    details.append(pending);
     return;
   }
-  for (const [index, wish] of recipient.wishes.entries()) {
-    const item = document.createElement('article');
-    item.className = 'recipient-wish';
-    const title = document.createElement('h4');
-    title.textContent = 'Opción ' + (index + 1);
-    item.append(title);
-    if (wish.text) {
-      const content = document.createElement('p');
-      renderGiftDescription(content, wish.text);
-      item.append(content);
-    }
-    if (wish.audio) {
-      const audio = document.createElement('audio');
-      audio.controls = true;
-      audio.preload = 'none';
-      audio.src = wish.audio;
-      item.append(audio);
-    }
-    for (const [photoIndex, photo] of wish.photos.entries()) {
-      const image = document.createElement('img');
-      image.src = photo;
-      image.alt = wish.isCanvas ? (wish.canvasText || 'Pedido de regalo') : 'Foto ' + (photoIndex + 1) + ' de la idea de regalo';
-      item.append(image);
-    }
-    wishes.append(item);
+
+  const item = document.createElement('article');
+  item.className = 'recipient-wish';
+  item.setAttribute('aria-label', 'Detalle de la opción ' + (recipientOptionIndex + 1));
+  for (const [index, photo] of wish.photos.slice(1).entries()) {
+    const alt = 'Foto ' + (index + 2) + ' de la opción ' + (recipientOptionIndex + 1);
+    const image = document.createElement('img');
+    image.src = photo;
+    image.alt = alt;
+    const control = document.createElement('button');
+    control.className = 'recipient-photo-button';
+    control.type = 'button';
+    control.setAttribute('aria-label', 'Ampliar ' + alt.toLowerCase());
+    control.append(image);
+    control.addEventListener('click', () => showGiftPhoto(photo, alt));
+    item.append(control);
   }
+  if (wish.text) {
+    const box = document.createElement('div');
+    box.className = 'wish-description';
+    const label = document.createElement('p');
+    label.className = 'wish-description-label';
+    label.textContent = 'Texto y enlaces';
+    const content = document.createElement('p');
+    renderGiftDescription(content, wish.text);
+    box.append(label, content);
+    item.append(box);
+  }
+  details.append(item);
 }
 
 recordButton.addEventListener('click', recordAudio);
@@ -554,7 +605,6 @@ descriptionDone.addEventListener('click', () => {
 descriptionField.addEventListener('input', () => {
   if (!draft) return;
   draft.text = descriptionField.value;
-  renderGiftOptions();
 });
 
 wishForm.addEventListener('submit', async (event) => {
@@ -594,6 +644,7 @@ changeButton.addEventListener('click', async () => {
     await api('/session', 'DELETE');
     const previousIndex = participants.findIndex(({ id }) => id === dashboard.participant.id);
     dashboard = null;
+    renderRecipientOption();
     draft = null;
     drafts = [];
     drawGiftDraft();
@@ -630,11 +681,10 @@ revealButton.addEventListener('click', async () => {
     await animation.finished;
     wheel.style.transform = 'rotate(' + wheelRotation + 'deg)';
     dashboard = result;
-    showResult();
-    const recipientName = $('#recipient-name');
-    recipientName.tabIndex = -1;
-    recipientName.focus({ preventScroll: true });
-    $('#recipient-result').scrollIntoView({ block: 'nearest', behavior: motion ? 'smooth' : 'instant' });
+    showResult({ celebrate: motion });
+    const heading = $('#draw-heading');
+    heading.focus({ preventScroll: true });
+    heading.scrollIntoView({ block: 'nearest', behavior: motion ? 'smooth' : 'instant' });
   } catch (error) {
     announce(error.message);
   } finally {

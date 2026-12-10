@@ -14,7 +14,7 @@
 }
 .gift-deck-stage[data-has-add="true"] { --fan-add-space: 52px; }
 .gift-deck-rail {
-  --preview-w: clamp(0px, calc(100% - var(--fan-reserved, 14px)), 220px);
+  --preview-w: clamp(0px, calc(100% - var(--fan-reserved, 14px)), var(--deck-max-preview, 220px));
   --fan-step: clamp(0px, calc((100% - var(--preview-w) - 14px) / var(--fan-gaps, 1)), 41px);
   --fan-width: calc(var(--fan-step) * (var(--fan-count, 1) - 1));
   position: absolute;
@@ -43,15 +43,16 @@
   color: #6f514c;
   box-shadow: 0 2px 5px #6b3e3320;
   /* Move the button itself so its exposed artwork is the actual hit area. */
-  transform: translate(-50%, var(--fan-drop, 0px)) rotate(var(--fan-tilt, 0deg)) scaleY(.84);
+  transform: translate(-50%, var(--fan-drop, 0px)) rotate(var(--fan-tilt, 0deg)) scale(.92, .86);
   transform-origin: 50% 82%;
-  transition: left .34s cubic-bezier(.22, 1, .36, 1),
-    width .34s cubic-bezier(.22, 1, .36, 1),
-    transform .34s cubic-bezier(.22, 1, .36, 1),
+  animation: deal-card .35s cubic-bezier(.2, 1, .34, 1) both;
+  transition: left .34s cubic-bezier(.2, 1, .34, 1),
+    width .34s cubic-bezier(.2, 1, .34, 1),
+    transform .48s cubic-bezier(.18, 1.18, .3, 1),
     border-color .23s ease, box-shadow .23s ease;
 }
 .gift-deck-card[aria-pressed="true"] {
-  transform: translateX(-50%);
+  transform: translate(-50%, -4px) scale(1.025);
   border-color: #c6a699;
   background: #fcf8ee;
   box-shadow: 0 4px 13px #60372b25;
@@ -74,15 +75,6 @@
   object-fit: contain;
 }
 .gift-deck-placeholder { pointer-events: none; padding: .65rem; font-size: .84rem; }
-.gift-deck-placeholder[data-description="true"] {
-  display: -webkit-box;
-  -webkit-line-clamp: 6;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  padding: 0 .55rem;
-  overflow-wrap: anywhere;
-  white-space: pre-line;
-}
 .gift-deck-number {
   pointer-events: none;
   position: absolute;
@@ -132,6 +124,15 @@
   text-decoration: underline;
   text-underline-offset: .18em;
 }
+@keyframes deal-card {
+  from { opacity: .15; translate: 0 12px; }
+  to { opacity: 1; translate: 0 0; }
+}
+.gift-deck-card[data-zoom="true"] { cursor: zoom-in; }
+.gift-deck-zoom {
+  pointer-events: none; position: absolute; right: .45rem; bottom: .45rem; padding: .34rem .52rem;
+  border-radius: 999px; background: #fcf8eef2; color: #76243b; font-size: .73rem; font-weight: 750;
+}
 @media (prefers-reduced-motion: reduce) {
-  .gift-deck-card { transition: none; }
+  .gift-deck-card { transition: none; animation: none; }
 }
