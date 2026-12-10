@@ -202,3 +202,47 @@ test('one-way exclusions do not forbid the reverse direction', () => {
   }
   assert.equal(reversed.size,edges.length);
 });
+
+test('directed amendments preserve a compliant draw and only start a new round when explicitly allowed', async () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const base = { ...policy, fixedPairs:[[p(5),p(3)],[p(4),p(5)]], excludedEdges:[[p(3),p(7)],[p(3),p(10)],[p(3),p(11)]] };
+  const hash=createHash('sha256').update(JSON.stringify(base)).digest('hex');
+  const draw3='regalonavidad/family-2026-round-3/state-v2/draw.json';
+  const config3='regalonavidad/family-2026-round-3-config.json';
+  const wish3='regalonavidad/family-2026-round-3/state-v2/wishes/p12.json';
+  const assignments=createDrawSampler(people,base).draw();
+  const original=JSON.stringify({assignments,policyHash:hash});
+  const files=new Map([[draw3,original],[config3,JSON.stringify({policy:base,hash})],[wish3,'{}']]);
+  const blob={
+    async get(key){const v=files.get(key);return v?{statusCode:200,stream:new Response(v).body}:null;},
+    async list({prefix}){return {blobs:[...files.keys()].filter(k=>k.startsWith(prefix)).map(pathname=>({pathname})),hasMore:false};},
+    async put(key,value,opts){assert.equal(opts.access,'private');assert.equal(opts.allowOverwrite,false);if(files.has(key))throw Error('Exists');files.set(key,value);}
+  };
+  const live=createLiveDrawConfig({blob,enabled:true,amendKey:publicKey});
+  async function amend(extraExcludedEdges,allowReset) {
+    const data=Buffer.from(JSON.stringify({version:'family-2026-round-3-amendment',expectedPolicy:hash,extraExcludedEdges,allowReset}));
+    const out={}; await live.install({method:'POST',headers:{},body:{signed:data.toString('base64url'),signature:sign(null,data,privateKey).toString('base64url')}},{
+      writeHead(code){out.code=code;},end(value){out.body=JSON.parse(value);}
+    },people);return out;
+  }
+  const chosen=assignments[p(12)];
+  const other=people.find(({id})=>id!==p(12)&&id!==chosen).id;
+  const incompatible=[[p(12),chosen]];
+  assert.equal((await amend(incompatible,false)).body.code,'NEEDS_RESET');
+  assert.equal(files.size,3);
+  const compatible=[[p(12),other]];
+  assert.deepEqual(await amend(compatible,true),{code:200,body:{verified:true,reset:false,directedExclusions:4}});
+  assert.equal(files.get(draw3),original);
+  assert.ok(files.has(wish3));
+  assert.equal((await live.edition(people)).cookieName,'santa_family_round3_2026');
+  // A separate signed activation can reset only if a requested edge conflicts.
+  files.delete('regalonavidad/family-2026-round-3-amendment.json');
+  const next=await amend(incompatible,true);
+  assert.equal(next.code,201);
+  assert.equal(next.body.startedEmpty,true);
+  assert.equal((await live.edition(people)).cookieName,'santa_family_round4_2026');
+  const raised=JSON.parse(files.get('regalonavidad/family-2026-round-4/state-v2/draw.json')).assignments;
+  assert.notEqual(raised[p(12)],chosen);
+  assert.equal(files.get(draw3),original);
+  assert.ok(files.has(wish3));
+});

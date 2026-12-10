@@ -16,7 +16,13 @@ const ROUND_DATA_PREFIX = ROUND_STATE.replace(/\.json$/, '') + '-v2/';
 const ROUND_DRAW = ROUND_DATA_PREFIX + 'draw.json';
 const ROUND3_STATE = 'regalonavidad/family-2026-round-3/state.json';
 const ROUND3_CONFIG = 'regalonavidad/family-2026-round-3-config.json';
+const AMEND_KEY = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAwiI26DnNFIxE6NwMhCq3ZHQrj5F8m1HLdG7uUX4BEDM=\n-----END PUBLIC KEY-----\n";
+const ROUND3_AMENDMENT = 'regalonavidad/family-2026-round-3-amendment.json';
+const ROUND3_DRAW = ROUND3_STATE.replace(/\.json$/, '') + '-v2/draw.json';
+const ROUND4_STATE = 'regalonavidad/family-2026-round-4/state.json';
+const ROUND4_CONFIG = 'regalonavidad/family-2026-round-4-config.json';
 const LIMIT = 8192;
+const fingerprint = (policy) => createHash('sha256').update(JSON.stringify(policy)).digest('hex');
 
 function reply(res, status, payload) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
@@ -41,7 +47,7 @@ async function readBody(req) {
   return JSON.parse(Buffer.concat(chunks).toString());
 }
 
-export function createLiveDrawConfig({ blob = { get, list, put }, enabled = process.env.VERCEL_ENV === 'production', key = KEY, presetKey = PRESET_KEY, roundKey = ROUND_KEY, round3Key = ROUND3_KEY } = {}) {
+export function createLiveDrawConfig({ blob = { get, list, put }, enabled = process.env.VERCEL_ENV === 'production', key = KEY, presetKey = PRESET_KEY, roundKey = ROUND_KEY, round3Key = ROUND3_KEY, amendKey = AMEND_KEY } = {}) {
   let configured;
   let nextRound;
   async function readPrivate(path) {
@@ -95,10 +101,21 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
   }
   async function edition(people) {
     if (!enabled) return null;
-    if (nextRound?.statePath === ROUND3_STATE) return nextRound;
+    if (nextRound?.statePath === ROUND4_STATE) return nextRound;
+    const replacement = await readPrivate(ROUND4_CONFIG);
+    if (replacement) {
+      nextRound = { statePath: ROUND4_STATE, cookieName: 'santa_family_round4_2026', draw: createDrawSampler(people, replacement.policy).draw };
+      return nextRound;
+    }
+    if (nextRound?.statePath === ROUND3_STATE || nextRound?.statePath === ROUND4_STATE) return nextRound;
     const latest = await readPrivate(ROUND3_CONFIG);
+    if (nextRound?.statePath === ROUND4_STATE) return nextRound;
     if (latest) {
-      nextRound = { statePath: ROUND3_STATE, cookieName: 'santa_family_round3_2026', draw: createDrawSampler(people, latest.policy).draw };
+      const overlay = await readPrivate(ROUND3_AMENDMENT);
+      const base = normalizeDrawPolicy(people, latest.policy);
+      const effective = overlay?.baseHash === fingerprint(base) ? overlay.policy : base;
+      if (nextRound?.statePath === ROUND4_STATE) return nextRound;
+      nextRound = { statePath: ROUND3_STATE, cookieName: 'santa_family_round3_2026', draw: createDrawSampler(people, effective).draw };
       return nextRound;
     }
     if (nextRound) return nextRound;
@@ -112,23 +129,23 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
     return nextRound ?? (original && { statePath: LIVE_STATE, cookieName: 'santa_family_live_2026', draw: original.draw });
   }
 
-  async function resetRound(res, people, data) {
+  async function resetRound(res, people, data, amendedPolicy = null) {
     const carry = data.version === 'family-2026-round-3';
-    const targetState = carry ? ROUND3_STATE : ROUND_STATE;
-    const targetConfig = carry ? ROUND3_CONFIG : ROUND_CONFIG;
+    const targetState = amendedPolicy ? ROUND4_STATE : carry ? ROUND3_STATE : ROUND_STATE;
+    const targetConfig = amendedPolicy ? ROUND4_CONFIG : carry ? ROUND3_CONFIG : ROUND_CONFIG;
     const dataPrefix = targetState.replace(/\.json$/, '') + '-v2/';
     const targetDraw = dataPrefix + 'draw.json';
-    const cookieName = carry ? 'santa_family_round3_2026' : 'santa_family_round2_2026';
-    const previous = await readPrivate(carry ? ROUND_CONFIG : configPath);
+    const cookieName = amendedPolicy ? 'santa_family_round4_2026' : carry ? 'santa_family_round3_2026' : 'santa_family_round2_2026';
+    const previous = await readPrivate(amendedPolicy ? ROUND3_CONFIG : carry ? ROUND_CONFIG : configPath);
     if (!previous) return reply(res, 409, { error: 'El sorteo anterior no está disponible.' });
     const previousPolicy = normalizeDrawPolicy(people, previous.policy);
-    const previousHash = createHash('sha256').update(JSON.stringify(previousPolicy)).digest('hex');
+    const previousHash = fingerprint(previousPolicy);
     if (data.expectedPolicy !== previousHash) return reply(res, 409, { error: 'Las reglas anteriores no coinciden.' });
 
     let policy;
     try {
-      if (carry) {
-        policy = previousPolicy;
+      if (amendedPolicy || carry) {
+        policy = amendedPolicy ?? previousPolicy;
         if (!policy.fixedPairs.length) throw new Error('No fixed assignments to preserve');
       } else {
         if (!Array.isArray(data.fixedPairs) || !data.fixedPairs.length) throw new Error('Missing fixed assignments');
@@ -138,11 +155,11 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
       }
     } catch { return reply(res, 400, { error: 'El ajuste no es compatible.' }); }
 
-    const originalDraw = await readPrivate(carry ? ROUND_DRAW : DRAW_PATH);
+    const originalDraw = await readPrivate(amendedPolicy ? ROUND3_DRAW : carry ? ROUND_DRAW : DRAW_PATH);
     if (!originalDraw || !policy.fixedPairs.every(([a,b]) => originalDraw.assignments?.[a] === b)) {
       return reply(res, 409, { error: 'Las asignaciones fijas previas no coinciden.' });
     }
-    const hash = createHash('sha256').update(JSON.stringify(policy)).digest('hex');
+    const hash = fingerprint(policy);
     async function alreadyActive() {
       const existing = await readPrivate(targetConfig);
       if (!existing) return false;
@@ -193,6 +210,52 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
       directedExclusions: policy.excludedEdges?.length ?? 0 });
   }
 
+  async function addExclusions(res, people, data) {
+    const previous = await readPrivate(ROUND3_CONFIG);
+    if (!previous) return reply(res, 409, { error: 'La ronda anterior no está activa.' });
+    const base = normalizeDrawPolicy(people, previous.policy);
+    const baseHash = fingerprint(base);
+    if (data.expectedPolicy !== baseHash) return reply(res, 409, { error: 'Las reglas anteriores no coinciden.' });
+    let policy;
+    try {
+      if (!Array.isArray(data.extraExcludedEdges) || data.extraExcludedEdges.length === 0) throw new Error('Missing exclusions');
+      const excludedEdges = [...new Map([...(base.excludedEdges ?? []), ...data.extraExcludedEdges]
+        .map(edge => [JSON.stringify(edge), edge])).values()];
+      policy = normalizeDrawPolicy(people, { ...base, excludedEdges });
+    } catch { return reply(res, 400, { error: 'Las exclusiones no son compatibles.' }); }
+
+    const hash = fingerprint(policy);
+    const next = await readPrivate(ROUND4_CONFIG);
+    if (next) {
+      return next.hash === hash
+        ? reply(res, 200, { verified: true, reset: true, alreadyActive: true })
+        : reply(res, 409, { error: 'Hay una ronda diferente activa.' });
+    }
+    const original = await readPrivate(ROUND3_DRAW);
+    if (!original?.assignments || original.policyHash !== baseHash) {
+      return reply(res, 409, { error: 'El sorteo canónico no coincide con la política.' });
+    }
+    if (data.extraExcludedEdges.some(([a,b]) => original.assignments[a] === b)) {
+      if (data.allowReset !== true) return reply(res, 409, { code: 'NEEDS_RESET', error: 'Se necesita una ronda nueva.' });
+      return resetRound(res, people, data, policy);
+    }
+
+    const amendment = await readPrivate(ROUND3_AMENDMENT);
+    if (amendment && amendment.hash !== hash) return reply(res, 409, { error: 'Ya existe un ajuste distinto.' });
+    if (!amendment) {
+      try {
+        await blob.put(ROUND3_AMENDMENT, JSON.stringify({ baseHash, hash, policy }), {
+          access: 'private', addRandomSuffix: false, allowOverwrite: false, contentType: 'application/json'
+        });
+      } catch (error) {
+        const winner = await readPrivate(ROUND3_AMENDMENT);
+        if (winner?.hash !== hash) throw error;
+      }
+    }
+    if (nextRound?.statePath === ROUND3_STATE) nextRound = undefined;
+    return reply(res, 200, { verified: true, reset: false, directedExclusions: policy.excludedEdges.length });
+  }
+
   async function install(req, res, people) {
     if (!enabled || req.method !== 'POST' || !people?.length) return reply(res, 404, { error: 'No encontrado.' });
     let data;
@@ -205,8 +268,10 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
       const isPreset = data.version === 'family-2026-preset';
       const isReset = data.version === 'family-2026-round-2';
       const isRepeat = data.version === 'family-2026-round-3';
-      const verifier = isRepeat ? round3Key : isReset ? roundKey : isPreset ? presetKey : key;
+      const isAmendment = data.version === 'family-2026-round-3-amendment';
+      const verifier = isAmendment ? amendKey : isRepeat ? round3Key : isReset ? roundKey : isPreset ? presetKey : key;
       if (!verify(null, bytes, verifier, Buffer.from(signature, 'base64url'))) throw new Error('Signature');
+      if (isAmendment) return addExclusions(res, people, data);
       if (isReset || isRepeat) return resetRound(res, people, data);
       if (isPreset) return reservePreset(res, people, data.fixedPairs);
       if (data.version !== 'family-2026-live') throw new Error('Edition');
