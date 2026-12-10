@@ -8,7 +8,7 @@ const COLORS = [
   ['Azul', '#375988'], ['Negro', '#211e1b'], ['Blanco', '#ffffff'],
 ];
 const WIDTHS = [['Fino', .004, 3], ['Medio', .009, 6], ['Grueso', .018, 10]];
-const HANDLES = [['smaller', 'Reducir tamaño', '−'], ['larger', 'Aumentar tamaño', '+'], ['rotate', 'Girar capa', '↻'], ['delete', 'Quitar capa', '×']];
+const HANDLES = [['smaller', 'Reducir tamaño', '−'], ['larger', 'Aumentar tamaño', '+'], ['rotate', 'Girar capa', '↻'], ['delete', 'Quitar capa', '🗑️']];
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 
 /** Edit the portrait board, preserving layers on apply and flattening them for the recipient. */
