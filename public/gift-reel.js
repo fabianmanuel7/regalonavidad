@@ -5,6 +5,12 @@ const CRUISE_DISTANCE = 2 * CRUISE / (1 + CRUISE);
 const CENTER = 6;
 const LEAD = 40;
 const TRAIL = 6;
+const PORTRAIT_GRACE_MS = 1400;
+
+function portraitSource({ id, portraitUrl }) {
+  if (!/^[a-z0-9-]{1,50}$/.test(id)) return null;
+  return portraitUrl === '/api/family-portrait?id=' + id ? portraitUrl : `/avatars/${id}.svg`;
+}
 
 function position(index) {
   return `translate3d(calc(-.5 * var(--reel-card-width) - ${index} * var(--reel-step)), 0, 0)`;
@@ -19,6 +25,29 @@ export function createGiftReel(reel) {
   let roster = [];
   let cards = [];
   let selectedId;
+  const preloaded = new Map();
+  let portraitLoads = Promise.resolve();
+
+  function preloadPortrait(person) {
+    const url = portraitSource(person);
+    if (!url || preloaded.has(url)) return preloaded.get(url)?.ready;
+    // Keep every source alive for this visit so the reel can recreate cards
+    // using the same browser image cache, even for people off screen.
+    const image = new Image();
+    image.decoding = 'async';
+    image.fetchPriority = 'low';
+    const entry = { image, failed: false };
+    entry.ready = new Promise((resolve) => {
+      image.onload = () => {
+        if (!image.decode) return resolve();
+        image.decode().then(resolve, resolve);
+      };
+      image.onerror = () => { entry.failed = true; resolve(); };
+    });
+    preloaded.set(url, entry);
+    image.src = url;
+    return entry.ready;
+  }
 
   function makeCard({ id, name, portraitUrl }) {
     const card = document.createElement('div');
@@ -31,14 +60,15 @@ export function createGiftReel(reel) {
     fallback.textContent = initials(name);
     portal.append(fallback);
 
-    if (/^[a-z0-9-]{1,50}$/.test(id)) {
+    const src = portraitSource({ id, portraitUrl });
+    if (src && !preloaded.get(src)?.failed) {
       const image = document.createElement('img');
       image.alt = '';
       image.width = image.height = 68;
       image.decoding = 'async';
       image.draggable = false;
       image.addEventListener('error', () => image.remove(), { once: true });
-      image.src = portraitUrl === '/api/family-portrait?id=' + id ? portraitUrl : `/avatars/${id}.svg`;
+      image.src = src;
       portal.append(image);
     }
     const label = document.createElement('span');
@@ -107,9 +137,18 @@ export function createGiftReel(reel) {
   return {
     setParticipants(people) {
       roster = people;
+      portraitLoads = Promise.all(people.map(preloadPortrait));
       show();
     },
     show,
+    waitForPortraits() {
+      // Give very fast navigation a short head start without hanging on a bad
+      // mobile connection. An unavailable photo still has initials.
+      return new Promise((resolve) => {
+        const timer = setTimeout(resolve, PORTRAIT_GRACE_MS);
+        portraitLoads.then(() => { clearTimeout(timer); resolve(); });
+      });
+    },
     async spinTo(winner, { motion }) {
       if (!motion || !track.animate || !roster.length) {
         show(winner);

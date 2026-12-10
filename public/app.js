@@ -290,7 +290,7 @@ identityConfirm.querySelector('form').addEventListener('submit', async (event) =
       ...(acknowledged ? { acknowledgeDeviceNotice: true } : {})
     });
     identityConfirm.close();
-    showDashboard(data);
+    await showDashboard(data);
   } catch (error) {
     if (error.code === 'DEVICE_NOTICE') {
       setIdentityDeviceNotice(true);
@@ -307,7 +307,9 @@ identityConfirm.querySelector('form').addEventListener('submit', async (event) =
   }
 });
 
-function showDashboard(data) {
+async function showDashboard(data) {
+  const step = data.recipient || data.wishes.some(hasContent) ? 'draw' : 'wishes';
+  if (step === 'draw') await giftReel.waitForPortraits();
   dashboard = data;
   loadGiftDraft(data.wishes);
   identityView.hidden = true;
@@ -315,7 +317,7 @@ function showDashboard(data) {
   $('#participant-name').textContent = data.participant.name;
   giftReel.show(data.recipient);
   showResult();
-  showStep(data.recipient || data.wishes.some(hasContent) ? 'draw' : 'wishes');
+  showStep(step);
 }
 
 function showStep(step) {
@@ -716,6 +718,7 @@ wishForm.addEventListener('submit', async (event) => {
   try {
     dashboard = await api('/wishes', 'PUT', { wishes: await fitWishes(wishes) });
     loadGiftDraft(dashboard.wishes);
+    await giftReel.waitForPortraits();
     showResult();
     showStep('draw');
   } catch (error) {
@@ -739,7 +742,7 @@ revealButton.addEventListener('click', async () => {
   hint.textContent = 'Preparando el sorteo…';
   hint.hidden = false;
   try {
-    const result = await api('/reveal', 'POST');
+    const [result] = await Promise.all([api('/reveal', 'POST'), giftReel.waitForPortraits()]);
     const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     hint.textContent = 'La ruleta está girando…';
     await giftReel.spinTo(result.recipient, { motion });
@@ -777,11 +780,11 @@ async function refreshRecipient({ force = false } = {}) {
 async function start() {
   try {
     ({ participants } = await api('/participants'));
-    buildParticipantPicker();
     giftReel.setParticipants(participants);
+    buildParticipantPicker();
     try {
       const remembered = await api('/dashboard');
-      if (!busy) showDashboard(remembered);
+      if (!busy) await showDashboard(remembered);
     } catch (error) {
       if (error.status !== 401) throw error;
     }
