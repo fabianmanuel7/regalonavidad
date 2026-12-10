@@ -61,7 +61,7 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
   dialog.innerHTML = `
     <div class="gift-canvas__sheet">
       <header class="gift-canvas__header">
-        <button type="button" class="gift-canvas__icon" data-action="cancel" aria-label="Cerrar lienzo" autofocus>×</button>
+        <button type="button" class="gift-canvas__icon" data-action="apply" aria-label="Guardar y cerrar lienzo" autofocus>×</button>
         <h2 id="gift-canvas-title">Lienzo del regalo</h2>
         <button type="button" class="gift-canvas__icon" data-action="undo" aria-label="Deshacer último cambio">↶</button>
       </header>
@@ -401,7 +401,6 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
       updateControls();
     }
     const action = button.dataset.action;
-    if (action === 'cancel') finish(null);
     if (action === 'apply') apply();
     if (action === 'undo') undo();
     if (action === 'new-text') {
@@ -580,7 +579,7 @@ export async function openGiftCanvas(scene, { images = [], audio = null } = {}) 
   });
   dialog.addEventListener('cancel', (event) => {
     event.preventDefault();
-    finish(null);
+    if (!contacts.size) apply();
   });
 
   select(selected);
