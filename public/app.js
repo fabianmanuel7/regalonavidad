@@ -135,12 +135,21 @@ function renderDescription() {
   renderGiftDescription($('#gift-description-summary'), text);
 }
 
+// Bind playback to the option, not just its bytes: two options may share a recording.
+function syncNote(player, owner, src) {
+  if (player.dataset.noteOwner === owner && player.getAttribute('src') === src) return;
+  player.pause();
+  player.dataset.noteOwner = owner;
+  if (src) player.setAttribute('src', src);
+  else player.removeAttribute('src');
+  player.load();
+}
+
 function drawGiftDraft() {
   renderDescription();
   const audio = $('#gift-audio-preview');
   const note = draft?.audio;
-  if (note && audio.getAttribute('src') !== note) audio.src = note;
-  if (!note) audio.removeAttribute('src');
+  syncNote(audio, draft?.id || '', note || null);
   $('#gift-audio').hidden = !note;
   renderGiftOptions();
 }
@@ -246,10 +255,14 @@ function buildWheel() {
     label.style.left = (50 + Math.sin(angle) * 35) + '%';
     label.style.top = (50 - Math.cos(angle) * 35) + '%';
     label.style.color = index % colors.length === 2 || index % colors.length === 5 ? '#38291e' : '#fffaf0';
-    label.style.transform = 'translate(-50%, -50%)';
     label.textContent = name;
     labels.append(label);
   });
+}
+
+function settleWheel() {
+  wheel.style.transform = 'rotate(' + wheelRotation + 'deg)';
+  wheel.style.setProperty('--label-angle', -wheelRotation + 'deg');
 }
 
 function showDashboard(data) {
@@ -259,17 +272,17 @@ function showDashboard(data) {
   dashboardView.hidden = false;
   $('#participant-name').textContent = data.participant.name;
   wheelRotation = 0;
-  wheel.style.transform = 'rotate(0deg)';
   if (data.recipient) {
     const index = participants.findIndex(({ id }) => id === data.recipient.id);
     wheelRotation = (360 - index * 360 / participants.length) % 360;
-    wheel.style.transform = 'rotate(' + wheelRotation + 'deg)';
   }
+  settleWheel();
   showResult();
   showStep(data.recipient || data.wishes.some(hasContent) ? 'draw' : 'wishes');
 }
 
 function showStep(step) {
+  $(step === 'wishes' ? '#recipient-audio-player' : '#gift-audio-preview').pause();
   dashboardView.dataset.step = step;
   wishesView.hidden = step !== 'wishes';
   drawView.hidden = step !== 'draw';
@@ -312,6 +325,7 @@ async function editGiftCanvas(origin, files = []) {
     announce('Puedes añadir hasta 10 fotos a la vez.');
     return;
   }
+  $('#gift-audio-preview').pause();
   editingCanvas = true;
   announce();
   announceBusy(busy);
@@ -428,6 +442,7 @@ async function recordAudio() {
   announceBusy(busy);
   audioStatus.textContent = 'Esperando permiso del micrófono…';
   try {
+    $('#gift-audio-preview').pause();
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     const media = new MediaRecorder(stream, { audioBitsPerSecond: 48_000 });
     recorder.media = media;
@@ -525,8 +540,7 @@ function renderRecipientOption() {
   recipientOptionIndex = Math.min(recipientOptionIndex, Math.max(0, options.length - 1));
   const wish = options[recipientOptionIndex];
   note.hidden = !wish?.audio;
-  if (!wish?.audio && audio.hasAttribute('src')) audio.removeAttribute('src');
-  if (wish?.audio && audio.getAttribute('src') !== wish.audio) audio.src = wish.audio;
+  syncNote(audio, wish ? recipient.id + ':' + wish.id : '', wish?.audio || null);
   recipientDeck.render({
     options: options.map(({ photos, audio }, index) => ({ id: String(index), previewUrl: photos[0], hasAudio: Boolean(audio) })),
     activeId: String(recipientOptionIndex),
@@ -669,17 +683,24 @@ revealButton.addEventListener('click', async () => {
     const index = participants.findIndex(({ id }) => id === result.recipient.id);
     const target = (360 - index * 360 / participants.length) % 360;
     const step = (target - wheelRotation % 360 + 360) % 360;
+    const previousRotation = wheelRotation;
     wheelRotation += 360 * 4 + step;
     const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const hint = $('#roulette-hint');
     hint.textContent = 'La ruleta está girando…';
     hint.hidden = false;
+    const timing = { duration: motion ? 2300 : 0, easing: 'cubic-bezier(.17,.75,.24,1)' };
     const animation = wheel.animate(
-      [{ transform: wheel.style.transform }, { transform: 'rotate(' + wheelRotation + 'deg)' }],
-      { duration: motion ? 2300 : 0, easing: 'cubic-bezier(.17,.75,.24,1)' }
+      [{ transform: wheel.style.transform }, { transform: 'rotate(' + wheelRotation + 'deg)' }], timing
     );
+    if (motion) {
+      const pose = angle => ({ transform: 'translate(-50%, -50%) rotate(' + -angle + 'deg)' });
+      for (const label of wheel.querySelectorAll('.wheel-label')) {
+        label.animate([pose(previousRotation), pose(wheelRotation)], timing);
+      }
+    }
     await animation.finished;
-    wheel.style.transform = 'rotate(' + wheelRotation + 'deg)';
+    settleWheel();
     dashboard = result;
     showResult({ celebrate: motion });
     const heading = $('#draw-heading');
