@@ -20,11 +20,26 @@ export function normalizeDrawPolicy(people, value) {
       used.add(id);
     }
   }
-  return { blockedPairs: value.blockedPairs, halfChanceGroups: value.halfChanceGroups };
+  const fixedPairs = value.fixedPairs ?? [];
+  const fixedGivers = new Set();
+  const fixedRecipients = new Set();
+  if (!Array.isArray(fixedPairs) || fixedPairs.length > ids.size) throw new Error('Invalid pinned assignments');
+  for (const pair of fixedPairs) {
+    if (!Array.isArray(pair) || pair.length !== 2) throw new Error('Invalid pinned assignment');
+    const [a, b] = pair;
+    if (!ids.has(a) || !ids.has(b) || a === b || fixedGivers.has(a) || fixedRecipients.has(b) ||
+        value.blockedPairs.some(([x, y]) => (x === a && y === b) || (x === b && y === a)) ||
+        value.halfChanceGroups.some(g => g.includes(a) && g.includes(b))) {
+      throw new Error('Pinned assignment contradicts another rule');
+    }
+    fixedGivers.add(a);
+    fixedRecipients.add(b);
+  }
+  return { blockedPairs: value.blockedPairs, halfChanceGroups: value.halfChanceGroups, fixedPairs };
 }
 
 export function createDrawSampler(people, value, pick = randomInt) {
-  const { blockedPairs, halfChanceGroups } = normalizeDrawPolicy(people, value);
+  const { blockedPairs, halfChanceGroups, fixedPairs } = normalizeDrawPolicy(people, value);
   const ids = people.map(p => p.id);
   const n = ids.length;
   const index = new Map(ids.map((id, i) => [id, i]));
@@ -36,17 +51,22 @@ export function createDrawSampler(people, value, pick = randomInt) {
   const flags = new Uint8Array(n);
   halfChanceGroups.forEach((group, g) => group.forEach(id => { flags[index.get(id)] = 1 << g; }));
   // The order improves early rejection, without affecting the probability of a permutation.
-  const givers = ids.map((_, i) => i).sort((a, b) =>
+  const fixed = new Map(fixedPairs.map(([a,b]) => [index.get(a), index.get(b)]));
+  const fixedRecipients = new Set(fixed.values());
+  const recipients = ids.map((_, i) => i).filter(i => !fixedRecipients.has(i));
+  const givers = ids.map((_, i) => i).filter(i => !fixed.has(i)).sort((a, b) =>
     allowed[a].reduce((x, y) => x + y, 0) - allowed[b].reduce((x, y) => x + y, 0));
-  const pool = new Uint8Array(n);
+  const free = givers.length;
+  const pool = new Uint8Array(free);
   const chosen = new Uint8Array(n);
+  for (const [giver, recipient] of fixed) chosen[giver] = recipient;
 
   function uniform(want = -1) {
     attempts: for (let attempt = 0; attempt < 250_000; attempt++) {
-      for (let i = 0; i < n; i++) pool[i] = i;
+      pool.set(recipients);
       let mask = 0;
-      for (let i = 0; i < n; i++) {
-        const j = pick(i, n);
+      for (let i = 0; i < free; i++) {
+        const j = pick(i, free);
         const giver = givers[i];
         const recipient = pool[j];
         if (!allowed[giver][recipient]) continue attempts;

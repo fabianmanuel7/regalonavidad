@@ -72,3 +72,46 @@ test('live draw activation is signed, one-time, empty, and does not expose polic
   assert.equal((await install({ signed,signature })).code,409);
   assert.equal(Object.keys((await live.read(people)).draw()).length,21);
 });
+
+test('a signed preset fixes two edges only while the canonical draw is empty', async () => {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const fixed = [[p(5),p(3)],[p(4),p(5)]];
+  const stateKey = 'regalonavidad/family-2026-live-config.json';
+  const drawKey = 'regalonavidad/family-2026-live/state-v2/draw.json';
+  const files = new Map([[stateKey,JSON.stringify({policy})]]);
+  const blob = {
+    async get(key) { const v=files.get(key); return v ? { statusCode:200, stream:new Response(v).body } : null; },
+    async put(key,value,opts) {
+      assert.equal(opts.access,'private');
+      assert.equal(opts.allowOverwrite,false);
+      if (files.has(key)) throw Error('Exists');
+      files.set(key,value);
+    }
+  };
+  const live = createLiveDrawConfig({ blob, enabled: true, presetKey: publicKey });
+  function reserve(pairs) {
+    const data = Buffer.from(JSON.stringify({ version:'family-2026-preset',fixedPairs:pairs }));
+    const signed = data.toString('base64url');
+    const signature = sign(null,data,privateKey).toString('base64url');
+    const out = {};
+    return live.install({ method:'POST', headers:{}, body:{signed,signature} }, {
+      writeHead(code) { out.code=code; },
+      end(value) { out.body=JSON.parse(value); }
+    }, people).then(() => out);
+  }
+  assert.equal((await reserve([[p(2),p(3)]])).code,400);
+  assert.deepEqual(await reserve(fixed),{ code:201,body:{reserved:true,existing:false} });
+  const stored=files.get(drawKey);
+  const { assignments }=JSON.parse(stored);
+  assert.equal(new Set(Object.values(assignments)).size,people.length);
+  for (const [a,b] of fixed) assert.equal(assignments[a],b);
+  for (const [a,b] of Object.entries(assignments)) {
+    assert.notEqual(a,b);
+    assert.ok(!forbidden.has(a+':'+b));
+  }
+  assert.deepEqual(await reserve(fixed),{ code:200,body:{reserved:true,existing:true} });
+  const blocked=await reserve([[p(5),p(4)]]);
+  assert.equal(blocked.code,409);
+  assert.equal(blocked.body.code,'DRAW_ALREADY_ASSIGNED');
+  assert.equal(files.get(drawKey),stored);
+});
