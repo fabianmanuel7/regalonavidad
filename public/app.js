@@ -1,0 +1,595 @@
+import { openGiftCanvas } from './gift-canvas.js';
+
+const $ = (selector) => document.querySelector(selector);
+const identityView = $('#identity-view');
+const dashboardView = $('#dashboard-view');
+const wishesView = $('#wishes-view');
+const drawView = $('#draw-view');
+const participantsTrack = $('#participants');
+const confirmParticipant = $('#confirm-participant');
+const wishForm = $('#wish-form');
+const recordButton = $('#record-gift');
+const recordLabel = $('#record-label');
+const audioStatus = $('#gift-audio-status');
+const removeAudio = $('#remove-gift-audio');
+const galleryButton = $('#attach-gift-image');
+const cameraButton = $('#take-gift-photo');
+const canvasButton = $('#open-gift-canvas');
+const changeButton = $('#change-person');
+const saveButton = $('#save-wishes');
+const revealButton = $('#reveal-button');
+const wheel = $('#wheel');
+const colors = ['#ab3443', '#32594a', '#f4d6a2', '#b94d56', '#517063', '#eac48d'];
+let participants = [];
+let selectedParticipant = -1;
+let dashboard;
+let draft;
+let legacyWishes = [];
+let recorder;
+let wheelRotation = 0;
+let busy = false;
+let editingCanvas = false;
+
+async function api(url, method = 'GET', body) {
+  const response = await fetch('/api' + url, {
+    method,
+    cache: 'no-store',
+    ...(body === undefined ? {} : {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    })
+  });
+  const data = await response.json();
+  if (!response.ok) {
+    const error = new Error(data.error || 'No pudimos completar la acción. Inténtalo de nuevo.');
+    error.status = response.status;
+    throw error;
+  }
+  return data;
+}
+
+function announce(message = '', type = 'error') {
+  const status = $('#status');
+  status.textContent = message;
+  status.dataset.type = type;
+  status.hidden = !message;
+}
+
+function hasContent(wish) {
+  return Boolean(wish.text.trim() || wish.audio || wish.photos.length || wish.canvas?.layers.length);
+}
+
+function loadGiftDraft(wishes) {
+  const storedCanvas = wishes.find((wish) => wish.canvas);
+  draft = storedCanvas
+    ? structuredClone(storedCanvas)
+    : { id: crypto.randomUUID(), text: '', audio: null, photos: [], canvas: { layers: [] } };
+  legacyWishes = wishes.filter((wish) => wish !== storedCanvas);
+  if (!storedCanvas) {
+    const firstNote = legacyWishes.find((wish) => wish.audio);
+    if (firstNote) {
+      draft.audio = firstNote.audio;
+      legacyWishes = legacyWishes.map((wish) => wish === firstNote ? { ...wish, audio: null } : wish);
+    }
+  }
+  audioStatus.textContent = '';
+  const extraAudio = $('#gift-extra-audio');
+  const olderNotes = legacyWishes.filter((wish) => wish.audio).map(({ audio }, index) => {
+    const player = document.createElement('audio');
+    player.controls = true;
+    player.preload = 'none';
+    player.src = audio;
+    player.setAttribute('aria-label', 'Nota de voz anterior ' + (index + 1));
+    return player;
+  });
+  extraAudio.replaceChildren(...olderNotes);
+  extraAudio.hidden = !olderNotes.length;
+  drawGiftDraft();
+}
+
+function drawGiftDraft() {
+  const preview = $('#gift-preview');
+  const image = draft?.photos[0];
+  if (image && preview.getAttribute('src') !== image) preview.src = image;
+  if (!image) preview.removeAttribute('src');
+  preview.hidden = !image;
+
+  const audio = $('#gift-audio-preview');
+  const note = draft?.audio;
+  if (note && audio.getAttribute('src') !== note) audio.src = note;
+  if (!note) audio.removeAttribute('src');
+  $('#gift-audio').hidden = !note;
+}
+
+function buildParticipantPicker() {
+  const options = participants.map(({ name }, index) => {
+    const option = document.createElement('div');
+    option.className = 'participant-option';
+    option.id = 'participant-option-' + index;
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', 'false');
+    option.title = name;
+    const label = document.createElement('span');
+    label.className = 'participant-text';
+    label.textContent = name;
+    option.append(label);
+    option.addEventListener('click', () => {
+      centerParticipant(index);
+      participantsTrack.focus({ preventScroll: true });
+    });
+    return option;
+  });
+  participantsTrack.replaceChildren(...options);
+  $('.participant-picker').hidden = !options.length;
+  if (options.length) centerParticipant(0);
+}
+
+function highlightParticipant(index) {
+  const option = participantsTrack.children[index];
+  if (!option || selectedParticipant === index) return;
+  participantsTrack.children[selectedParticipant]?.setAttribute('aria-selected', 'false');
+  selectedParticipant = index;
+  option.setAttribute('aria-selected', 'true');
+  participantsTrack.setAttribute('aria-activedescendant', option.id);
+  confirmParticipant.setAttribute('aria-label', 'Continuar como ' + participants[index].name);
+  confirmParticipant.disabled = busy;
+}
+
+function centerParticipant(index) {
+  const option = participantsTrack.children[index];
+  if (!option) return;
+  const top = option.offsetTop - participantsTrack.firstElementChild.offsetTop;
+  participantsTrack.scrollTo({ top, behavior: 'instant' });
+  highlightParticipant(index);
+}
+
+function updateParticipantSelection() {
+  const rowHeight = participantsTrack.firstElementChild?.getBoundingClientRect().height;
+  if (!rowHeight) return;
+  const index = Math.round(participantsTrack.scrollTop / rowHeight);
+  highlightParticipant(Math.max(0, Math.min(index, participants.length - 1)));
+}
+
+participantsTrack.addEventListener('scroll', updateParticipantSelection, { passive: true });
+participantsTrack.addEventListener('keydown', (event) => {
+  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  const destinations = {
+    ArrowUp: selectedParticipant - 1,
+    ArrowDown: selectedParticipant + 1,
+    Home: 0,
+    End: participants.length - 1
+  };
+  if (Object.hasOwn(destinations, event.key)) {
+    event.preventDefault();
+    centerParticipant(destinations[event.key]);
+  } else if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    confirmParticipant.click();
+  }
+});
+
+confirmParticipant.addEventListener('click', async () => {
+  updateParticipantSelection();
+  const participant = participants[selectedParticipant];
+  if (busy || !participant) return;
+  busy = true;
+  confirmParticipant.disabled = true;
+  announce();
+  try {
+    showDashboard(await api('/session', 'POST', { participantId: participant.id }));
+  } catch (error) {
+    announce(error.message);
+    confirmParticipant.disabled = false;
+    confirmParticipant.focus({ preventScroll: true });
+  } finally {
+    announceBusy(false);
+    confirmParticipant.disabled = false;
+  }
+});
+
+function buildWheel() {
+  const labels = $('#wheel-labels');
+  labels.replaceChildren();
+  if (!participants.length) return;
+  const arc = 360 / participants.length;
+  wheel.style.background = 'conic-gradient(from ' + (-arc / 2) + 'deg,' +
+    participants.map((_, index) => colors[index % colors.length] +
+      ' ' + index * arc + 'deg ' + (index + 1) * arc + 'deg').join(',') + ')';
+  participants.forEach(({ name }, index) => {
+    const label = document.createElement('span');
+    const angle = index * arc * Math.PI / 180;
+    label.className = 'wheel-label';
+    label.style.left = (50 + Math.sin(angle) * 35) + '%';
+    label.style.top = (50 - Math.cos(angle) * 35) + '%';
+    label.style.color = index % colors.length === 2 || index % colors.length === 5 ? '#38291e' : '#fffaf0';
+    label.style.transform = 'translate(-50%, -50%)';
+    label.textContent = name;
+    labels.append(label);
+  });
+}
+
+function showDashboard(data) {
+  dashboard = data;
+  loadGiftDraft(data.wishes);
+  identityView.hidden = true;
+  dashboardView.hidden = false;
+  $('#participant-name').textContent = data.participant.name;
+  wheelRotation = 0;
+  wheel.style.transform = 'rotate(0deg)';
+  if (data.recipient) {
+    const index = participants.findIndex(({ id }) => id === data.recipient.id);
+    wheelRotation = (360 - index * 360 / participants.length) % 360;
+    wheel.style.transform = 'rotate(' + wheelRotation + 'deg)';
+  }
+  showResult();
+  showStep(data.recipient || data.wishes.some(hasContent) ? 'draw' : 'wishes');
+}
+
+function showStep(step) {
+  dashboardView.dataset.step = step;
+  wishesView.hidden = step !== 'wishes';
+  drawView.hidden = step !== 'draw';
+  window.scrollTo(0, 0);
+  $(step === 'draw' ? '#draw-heading' : '#wish-heading').focus({ preventScroll: true });
+}
+
+function announceBusy(active) {
+  busy = active;
+  const editing = active || Boolean(recorder) || editingCanvas;
+  saveButton.disabled = editing;
+  changeButton.disabled = editing;
+  galleryButton.disabled = editing;
+  cameraButton.disabled = editing;
+  canvasButton.disabled = editing;
+  removeAudio.disabled = editing;
+  recordButton.disabled = active || editingCanvas || Boolean(recorder && recorder.media?.state !== 'recording');
+  $('#edit-wishes').disabled = active;
+  revealButton.disabled = active || !dashboard?.wishes?.some(hasContent) || Boolean(dashboard.recipient);
+}
+
+function importLegacyLayers(scene) {
+  const imported = [];
+  const entries = [];
+  for (const wish of legacyWishes) {
+    const textParts = wish.text.match(/.{1,120}(?:\s|$)|.{1,120}/gsu) ?? [];
+    const layers = [
+      ...textParts.map((part) => part.trim()).filter(Boolean)
+        .map((text) => ({ type: 'text', text, color: '#382b26' })),
+      ...wish.photos.map((src) => ({ type: 'image', src }))
+    ];
+    if (!layers.length || scene.layers.length + entries.length + layers.length > 24) continue;
+    imported.push(wish);
+    entries.push(...layers);
+  }
+  const columns = entries.length <= 2 ? 1 : Math.ceil(Math.sqrt(entries.length));
+  const rows = Math.ceil(entries.length / columns);
+  const scale = Math.min(1, 1.65 / Math.max(columns, rows));
+  for (const [index, layer] of entries.entries()) {
+    const x = ((index % columns) + .5) / columns;
+    const y = (Math.floor(index / columns) + .5) / rows;
+    scene.layers.push({ ...layer, x, y, scale, rotation: 0 });
+  }
+  return imported;
+}
+
+async function editGiftCanvas(origin, files = []) {
+  if (busy || recorder || editingCanvas) return;
+  if (files.length > 10) {
+    announce('Puedes añadir hasta 10 fotos a la vez.');
+    return;
+  }
+  editingCanvas = true;
+  announce();
+  announceBusy(busy);
+  try {
+    const photos = await Promise.allSettled(files.map(normalizePhoto));
+    const images = photos.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
+    const failedImages = images.length < files.length;
+    if (files.length && !images.length) {
+      announce('No pudimos abrir las fotos. Prueba con una imagen JPG, PNG o WebP.');
+      return;
+    }
+    const scene = structuredClone(draft.canvas);
+    const imported = importLegacyLayers(scene);
+    const result = await openGiftCanvas(scene, { images, audio: draft.audio });
+    if (result) {
+      draft.canvas = result.scene;
+      draft.photos = result.preview && result.scene.layers.length ? [result.preview] : [];
+      legacyWishes = legacyWishes
+        .map((wish) => imported.includes(wish) ? { ...wish, text: '', photos: [] } : wish)
+        .filter(hasContent);
+      drawGiftDraft();
+    }
+    if (failedImages) announce('Alguna foto no se pudo abrir. Prueba con una imagen JPG, PNG o WebP.');
+  } catch {
+    announce('No pudimos abrir el Canvas. Inténtalo de nuevo.');
+  } finally {
+    editingCanvas = false;
+    announceBusy(busy);
+    origin.focus({ preventScroll: true });
+  }
+}
+
+function asDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function normalizePhoto(file) {
+  const image = new Image();
+  const url = URL.createObjectURL(file);
+  try {
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    const context = canvas.getContext('2d');
+    context.fillStyle = '#fff';
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.drawImage(image, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/jpeg', 0.83);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function recordAudio() {
+  if (busy || editingCanvas) return;
+  if (recorder) {
+    if (recorder.media?.state === 'recording') {
+      recorder.media.stop();
+    }
+    return;
+  }
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    audioStatus.textContent = 'La grabación requiere un navegador compatible y una conexión segura.';
+    return;
+  }
+  let stream;
+  recorder = {};
+  announceBusy(busy);
+  audioStatus.textContent = 'Esperando permiso del micrófono…';
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const media = new MediaRecorder(stream);
+    recorder.media = media;
+    const chunks = [];
+    let timeout;
+    media.addEventListener('dataavailable', ({ data }) => {
+      if (data.size) chunks.push(data);
+    });
+    media.addEventListener('stop', async () => {
+      clearTimeout(timeout);
+      announceBusy(busy);
+      stream.getTracks().forEach((track) => track.stop());
+      recordLabel.textContent = 'Grabar nota de voz';
+      try {
+        if (!chunks.length) throw new Error();
+        const audio = new Blob(chunks, { type: (media.mimeType || chunks[0].type || 'audio/webm').split(';')[0] });
+        draft.audio = await asDataURL(audio);
+        drawGiftDraft();
+        audioStatus.textContent = 'Nota lista para guardar.';
+      } catch {
+        audioStatus.textContent = 'No pudimos guardar la grabación.';
+      } finally {
+        recorder = null;
+        announceBusy(busy);
+        recordButton.focus({ preventScroll: true });
+      }
+    });
+    media.addEventListener('error', () => {
+      clearTimeout(timeout);
+      stream.getTracks().forEach((track) => track.stop());
+      recorder = null;
+      recordLabel.textContent = 'Grabar nota de voz';
+      audioStatus.textContent = 'La grabación se interrumpió.';
+      announceBusy(busy);
+    }, { once: true });
+    media.start();
+    announceBusy(busy);
+    recordButton.focus({ preventScroll: true });
+    recordLabel.textContent = 'Detener grabación';
+    audioStatus.textContent = 'Grabando…';
+    timeout = setTimeout(() => {
+      if (media.state === 'recording') media.stop();
+    }, 90_000);
+  } catch {
+    stream?.getTracks().forEach((track) => track.stop());
+    recorder = null;
+    audioStatus.textContent = 'No pudimos usar el micrófono. Revisa el permiso del navegador.';
+    announceBusy(busy);
+    recordButton.focus({ preventScroll: true });
+  }
+}
+
+function showResult() {
+  const hint = $('#roulette-hint');
+  const result = $('#recipient-result');
+  const recipient = dashboard.recipient;
+  result.hidden = !recipient;
+  revealButton.hidden = Boolean(recipient);
+  announceBusy(busy);
+  hint.hidden = true;
+  if (!recipient) return;
+  $('#recipient-name').textContent = recipient.name;
+  const wishes = $('#recipient-wishes');
+  wishes.replaceChildren();
+  if (!recipient.wishes.length) {
+    const pending = document.createElement('p');
+    pending.className = 'pending-wish';
+    pending.textContent = recipient.name + ' aún no ha elegido su regalo. Puedes volver a consultar su pedido más tarde.';
+    wishes.append(pending);
+    return;
+  }
+  for (const [index, wish] of recipient.wishes.entries()) {
+    const item = document.createElement('article');
+    item.className = 'recipient-wish';
+    const title = document.createElement('h4');
+    title.textContent = wish.isCanvas ? 'Canvas de regalos' : 'Idea ' + (index + 1);
+    item.append(title);
+    if (wish.text) {
+      const content = document.createElement('p');
+      content.textContent = wish.text;
+      item.append(content);
+    }
+    if (wish.audio) {
+      const audio = document.createElement('audio');
+      audio.controls = true;
+      audio.preload = 'none';
+      audio.src = wish.audio;
+      item.append(audio);
+    }
+    for (const [photoIndex, photo] of wish.photos.entries()) {
+      const image = document.createElement('img');
+      image.src = photo;
+      image.alt = wish.isCanvas ? (wish.canvasText || 'Canvas de regalos') : 'Foto ' + (photoIndex + 1) + ' de la idea de regalo';
+      item.append(image);
+    }
+    wishes.append(item);
+  }
+}
+
+recordButton.addEventListener('click', recordAudio);
+
+removeAudio.addEventListener('click', () => {
+  draft.audio = null;
+  audioStatus.textContent = '';
+  drawGiftDraft();
+  recordButton.focus();
+});
+
+canvasButton.addEventListener('click', () => editGiftCanvas(canvasButton));
+
+for (const [button, input] of [[galleryButton, $('#gift-gallery')], [cameraButton, $('#gift-camera')]]) {
+  button.addEventListener('click', () => input.click());
+  input.addEventListener('change', () => {
+    const files = Array.from(input.files);
+    input.value = '';
+    if (files.length) editGiftCanvas(button, files);
+  });
+}
+
+wishForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (busy || recorder || editingCanvas) return;
+  const wishes = [draft, ...legacyWishes].filter(hasContent);
+  if (!wishes.length && !dashboard.recipient) {
+    announce('Añade algo a tu Canvas o graba una nota de voz para continuar.');
+    canvasButton.focus();
+    return;
+  }
+  announce();
+  announceBusy(true);
+  try {
+    dashboard = await api('/wishes', 'PUT', { wishes });
+    showResult();
+    showStep('draw');
+  } catch (error) {
+    announce(error.message);
+  } finally {
+    announceBusy(false);
+  }
+});
+
+$('#edit-wishes').addEventListener('click', () => {
+  if (busy) return;
+  announce();
+  showStep('wishes');
+});
+
+changeButton.addEventListener('click', async () => {
+  if (busy || recorder || editingCanvas) return;
+  announce();
+  announceBusy(true);
+  try {
+    await api('/session', 'DELETE');
+    const previousIndex = participants.findIndex(({ id }) => id === dashboard.participant.id);
+    dashboard = null;
+    draft = null;
+    legacyWishes = [];
+    drawGiftDraft();
+    dashboardView.hidden = true;
+    identityView.hidden = false;
+    window.scrollTo(0, 0);
+    centerParticipant(previousIndex);
+    participantsTrack.focus({ preventScroll: true });
+  } catch (error) {
+    announce(error.message);
+  } finally {
+    announceBusy(false);
+  }
+});
+
+revealButton.addEventListener('click', async () => {
+  if (busy || !dashboard) return;
+  announce();
+  announceBusy(true);
+  try {
+    const result = await api('/reveal', 'POST');
+    const index = participants.findIndex(({ id }) => id === result.recipient.id);
+    const target = (360 - index * 360 / participants.length) % 360;
+    const step = (target - wheelRotation % 360 + 360) % 360;
+    wheelRotation += 360 * 4 + step;
+    const motion = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const hint = $('#roulette-hint');
+    hint.textContent = 'La ruleta está girando…';
+    hint.hidden = false;
+    const animation = wheel.animate(
+      [{ transform: wheel.style.transform }, { transform: 'rotate(' + wheelRotation + 'deg)' }],
+      { duration: motion ? 2300 : 0, easing: 'cubic-bezier(.17,.75,.24,1)' }
+    );
+    await animation.finished;
+    wheel.style.transform = 'rotate(' + wheelRotation + 'deg)';
+    dashboard = result;
+    showResult();
+    const recipientName = $('#recipient-name');
+    recipientName.tabIndex = -1;
+    recipientName.focus({ preventScroll: true });
+    $('#recipient-result').scrollIntoView({ block: 'nearest', behavior: motion ? 'smooth' : 'instant' });
+  } catch (error) {
+    announce(error.message);
+  } finally {
+    announceBusy(false);
+  }
+});
+
+async function refreshRecipient() {
+  const current = dashboard;
+  if (busy || !current?.recipient || document.hidden) return;
+  try {
+    const latest = await api('/dashboard');
+    if (dashboard !== current || busy || latest.participant.id !== current.participant.id) return;
+    if (JSON.stringify(current.recipient.wishes) !== JSON.stringify(latest.recipient.wishes)) {
+      dashboard = latest;
+      showResult();
+    }
+  } catch {
+    // A later refresh retries transient failures.
+  }
+}
+
+async function start() {
+  try {
+    ({ participants } = await api('/participants'));
+    buildParticipantPicker();
+    buildWheel();
+    try {
+      const remembered = await api('/dashboard');
+      if (!busy) showDashboard(remembered);
+    } catch (error) {
+      if (error.status !== 401) throw error;
+    }
+    window.setInterval(refreshRecipient, 35_000);
+    document.addEventListener('visibilitychange', refreshRecipient);
+  } catch (error) {
+    announce(error.message);
+  }
+}
+
+start();

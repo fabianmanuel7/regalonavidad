@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f3e9">
+  <meta name="description" content="Una pequeña tradición navideña para compartir deseos y descubrir a quién te toca regalar.">
+  <title>Amigo Secreto Familiar</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/gift-canvas.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Inicio">
+        <span class="brand-mark" aria-hidden="true">✦</span>
+        <span>Amigo Secreto Familiar</span>
+      </a>
+    </header>
+
+    <div id="status" class="status-message" role="status" aria-live="polite"></div>
+
+    <section id="identity-view" class="identity-view">
+      <div class="hero-card">
+        <div class="hero-photo" role="img" aria-label="Regalos envueltos entre ramas de pino y luces de Navidad"></div>
+      </div>
+
+      <div class="welcome-panel">
+        <div class="welcome-heading">
+          <h1 id="identity-heading">¿Quién eres?</h1>
+        </div>
+        <div class="participant-picker" hidden>
+          <p id="participant-hint" class="sr-only">Desliza, toca o usa las flechas para elegir tu nombre.</p>
+          <div class="participant-window">
+            <div id="participants" class="participants" role="listbox" tabindex="0" aria-labelledby="identity-heading" aria-describedby="participant-hint"></div>
+          </div>
+          <button id="confirm-participant" class="button-primary" type="button" disabled>Continuar <span aria-hidden="true">→</span></button>
+        </div>
+      </div>
+    </section>
+
+    <section id="dashboard-view" class="dashboard-view" hidden>
+      <div class="dashboard-heading">
+        <div>
+          <h1>Hola, <span id="participant-name"></span><span class="heading-period">.</span></h1>
+        </div>
+        <button id="change-person" class="text-button" type="button"><span aria-hidden="true">↶</span> Cambiar de persona</button>
+      </div>
+
+      <div class="step-content">
+        <section id="wishes-view" class="wishes-screen" aria-labelledby="wish-heading" hidden>
+          <h2 id="wish-heading" tabindex="-1">¿Qué quieres de regalo?</h2>
+          <form id="wish-form">
+            <div class="gift-actions">
+              <button id="record-gift" class="gift-action" type="button">
+                <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="18" y="6" width="12" height="24" rx="6"/><path d="M12 23a12 12 0 0 0 24 0M24 35v7m-7 0h14"/>
+                </svg>
+                <span id="record-label">Grabar nota de voz</span>
+              </button>
+              <button id="attach-gift-image" class="gift-action" type="button">
+                <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="7" y="9" width="34" height="30" rx="4"/><circle cx="18" cy="19" r="3"/><path d="m8 32 7-6 6 5 9-10 11 10"/>
+                </svg>
+                <span>Adjuntar imagen</span>
+              </button>
+              <button id="take-gift-photo" class="gift-action" type="button">
+                <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M7 15h8l3-5h12l3 5h8a3 3 0 0 1 3 3v17a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V18a3 3 0 0 1 3-3Z"/><circle cx="24" cy="26" r="7"/>
+                </svg>
+                <span>Tomar foto</span>
+              </button>
+              <button id="open-gift-canvas" class="gift-action" type="button">
+                <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M24 6a18 18 0 1 0 0 36h2a4 4 0 0 0 2.7-7l-.4-.4a3 3 0 0 1 2.1-5.1H34a8 8 0 0 0 8-8C42 13 34 6 24 6Z"/><path d="M14 23h.1M18 15h.1M27 13h.1M34 18h.1" stroke-width="4.5"/>
+                </svg>
+                <span>Ir al Canvas</span>
+              </button>
+            </div>
+            <input id="gift-gallery" type="file" accept="image/*" multiple hidden>
+            <input id="gift-camera" type="file" accept="image/*" capture="environment" hidden>
+            <p id="gift-audio-status" class="gift-audio-status" role="status"></p>
+            <div id="gift-audio" class="gift-audio" hidden>
+              <audio id="gift-audio-preview" controls preload="none" aria-label="Nota de voz"></audio>
+              <button id="remove-gift-audio" class="text-button" type="button">Quitar audio</button>
+            </div>
+            <div id="gift-extra-audio" class="gift-extra-audio" hidden></div>
+            <img id="gift-preview" class="gift-preview" alt="Vista previa de tu Canvas de regalos" hidden>
+            <div class="gift-footer">
+              <button id="save-wishes" class="button-primary" type="submit">Guardar y continuar <span aria-hidden="true">→</span></button>
+            </div>
+          </form>
+        </section>
+
+        <div id="draw-view" class="draw-screen" hidden>
+          <div class="draw-navigation">
+            <button id="edit-wishes" class="text-button" type="button"><span aria-hidden="true">‹</span> Editar mi pedido</button>
+          </div>
+          <section class="card draw-card" aria-labelledby="draw-heading">
+            <div class="draw-decoration" aria-hidden="true">✦</div>
+            <h2 id="draw-heading" tabindex="-1">¿A quién te toca?</h2>
+            <div class="roulette-wrap">
+              <div class="wheel-pointer" aria-hidden="true"></div>
+              <div id="wheel" class="wheel" aria-label="Ruleta del amigo secreto">
+                <div id="wheel-labels" class="wheel-labels"></div>
+                <div class="wheel-hub" aria-hidden="true"><span>✦</span></div>
+              </div>
+            </div>
+            <button id="reveal-button" class="button-light" type="button"><span aria-hidden="true">✦</span> Girar la ruleta</button>
+            <p id="roulette-hint" class="roulette-hint" role="status" hidden></p>
+            <div id="recipient-result" class="recipient-result" hidden>
+              <div class="result-overline">TE TOCA REGALAR A</div>
+              <div id="recipient-name" class="recipient-name"></div>
+              <div id="recipient-wishes" class="recipient-wishes"></div>
+            </div>
+          </section>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
