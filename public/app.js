@@ -319,24 +319,66 @@ function asDataURL(file) {
   });
 }
 
-async function normalizePhoto(file) {
+async function resizePhoto(src, maxEdge, quality) {
   const image = new Image();
+  image.src = src;
+  await image.decode();
+  const scale = Math.min(1, maxEdge / Math.max(image.naturalWidth, image.naturalHeight));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+  canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+  const context = canvas.getContext('2d');
+  context.fillStyle = '#fff';
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.drawImage(image, 0, 0, canvas.width, canvas.height);
+  return canvas.toDataURL('image/jpeg', quality);
+}
+
+async function normalizePhoto(file) {
   const url = URL.createObjectURL(file);
   try {
-    image.src = url;
-    await image.decode();
-    const scale = Math.min(1, 1600 / Math.max(image.naturalWidth, image.naturalHeight));
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    const context = canvas.getContext('2d');
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.83);
+    return await resizePhoto(url, 1200, 0.78);
   } finally {
     URL.revokeObjectURL(url);
   }
+}
+
+async function fitWishes(wishes) {
+  const compact = structuredClone(wishes);
+  for (const wish of compact) {
+    for (const layer of wish.canvas?.layers ?? []) {
+      if (layer.type === 'stroke') {
+        layer.points = layer.points.map((point) => point.map((value) => Math.round(value * 10_000) / 10_000));
+      }
+    }
+  }
+
+  const fits = () => new Blob([JSON.stringify(compact)]).size <= 1_900_000;
+  if (fits()) return compact;
+
+  // Keep the original in the draft until the compressed version is saved successfully.
+  const images = new Map();
+  for (const wish of compact) {
+    for (const [index, src] of wish.photos.entries()) {
+      if (!images.has(src)) images.set(src, []);
+      images.get(src).push((image) => { wish.photos[index] = image; });
+    }
+    for (const layer of wish.canvas?.layers ?? []) {
+      if (layer.type !== 'image') continue;
+      if (!images.has(layer.src)) images.set(layer.src, []);
+      images.get(layer.src).push((image) => { layer.src = image; });
+    }
+  }
+
+  for (const [maxEdge, quality] of [[900, 0.72], [680, 0.60], [480, 0.50]]) {
+    for (const [original, replace] of images) {
+      const smaller = await resizePhoto(original, maxEdge, quality);
+      replace.forEach((setSource) => setSource(smaller.length < original.length ? smaller : original));
+    }
+    if (fits()) return compact;
+  }
+
+  throw new Error('El pedido es muy grande. Quita alguna foto o acorta la nota de voz.');
 }
 
 async function recordAudio() {
@@ -357,7 +399,7 @@ async function recordAudio() {
   audioStatus.textContent = 'Esperando permiso del micrófono…';
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    const media = new MediaRecorder(stream);
+    const media = new MediaRecorder(stream, { audioBitsPerSecond: 48_000 });
     recorder.media = media;
     const chunks = [];
     let timeout;
@@ -398,7 +440,7 @@ async function recordAudio() {
     audioStatus.textContent = 'Grabando…';
     timeout = setTimeout(() => {
       if (media.state === 'recording') media.stop();
-    }, 90_000);
+    }, 60_000);
   } catch {
     stream?.getTracks().forEach((track) => track.stop());
     recorder = null;
@@ -487,7 +529,8 @@ wishForm.addEventListener('submit', async (event) => {
   announce();
   announceBusy(true);
   try {
-    dashboard = await api('/wishes', 'PUT', { wishes });
+    dashboard = await api('/wishes', 'PUT', { wishes: await fitWishes(wishes) });
+    loadGiftDraft(dashboard.wishes);
     showResult();
     showStep('draw');
   } catch (error) {
