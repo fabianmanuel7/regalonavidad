@@ -6,15 +6,20 @@
   color: var(--berry);
 }
 .gift-deck-stage {
-  --card-w: clamp(0px, calc(100% - 108px), 220px);
-  --card-gap: clamp(2px, 1vw, 7px);
-  --fan-offset: clamp(28px, 10vw, 52px);
+  --fan-add-space: 0px;
   position: relative;
   width: 100%;
   height: clamp(196px, 68vw, 260px);
   isolation: isolate;
 }
-.gift-deck-rail { position: absolute; inset: 0; }
+.gift-deck-stage[data-has-add="true"] { --fan-add-space: 52px; }
+.gift-deck-rail {
+  --preview-w: clamp(0px, calc(100% - var(--fan-reserved, 14px)), 220px);
+  --fan-step: clamp(0px, calc((100% - var(--preview-w) - 14px) / var(--fan-gaps, 1)), 41px);
+  --fan-width: calc(var(--fan-step) * (var(--fan-count, 1) - 1));
+  position: absolute;
+  inset: 0 var(--fan-add-space) 0 0;
+}
 .gift-deck-card, .gift-deck-add, .gift-deck-remove {
   font: inherit;
   -webkit-tap-highlight-color: transparent;
@@ -22,39 +27,84 @@
 }
 .gift-deck-card {
   position: absolute;
+  z-index: var(--fan-depth);
   top: 0;
-  left: 50%;
+  left: calc(50% - var(--fan-width) / 2 + var(--fan-index, 0) * var(--fan-step));
   box-sizing: border-box;
-  width: var(--card-w);
+  width: var(--preview-w);
   height: 100%;
   display: grid;
   place-items: center;
   overflow: hidden;
   padding: 0;
-  border: 1px solid #e5ddcf;
-  border-radius: 5px;
-  background: #fcf8ee;
-  color: #7e6e60;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateX(-50%) scale(.9);
+  border: 1px solid #ddcabb;
+  border-radius: 7px;
+  background: #fcf5e8;
+  color: #6f514c;
+  box-shadow: 0 2px 5px #6b3e3320;
+  /* Move the button itself so its exposed artwork is the actual hit area. */
+  transform: translate(-50%, var(--fan-drop, 0px)) rotate(var(--fan-tilt, 0deg)) scaleY(.84);
   transform-origin: 50% 82%;
-  transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .23s ease;
+  transition: left .34s cubic-bezier(.22, 1, .36, 1),
+    width .34s cubic-bezier(.22, 1, .36, 1),
+    transform .34s cubic-bezier(.22, 1, .36, 1),
+    border-color .23s ease, box-shadow .23s ease;
 }
-.gift-deck-card[data-visible="true"] { opacity: 1; pointer-events: auto; }
-.gift-deck-card[data-slot="-1"] { transform: translate(calc(-50% - var(--fan-offset)), 7px) rotate(-10deg) scale(.86); }
-.gift-deck-card[data-slot="1"] { transform: translate(calc(-50% + var(--fan-offset)), 7px) rotate(10deg) scale(.86); }
-.gift-deck-card[aria-pressed="true"] { z-index: 2; transform: translateX(-50%); }
-.gift-deck-card:focus-visible, .gift-deck-add:focus-visible {
+.gift-deck-card[aria-pressed="true"] {
+  transform: translateX(-50%);
+  border-color: #c6a699;
+  background: #fcf8ee;
+  box-shadow: 0 4px 13px #60372b25;
+}
+.gift-deck-card:focus-visible, .gift-deck-add:focus-visible, .gift-deck-remove:focus-visible {
   outline: 2px solid var(--berry);
   outline-offset: 2px;
 }
-.gift-deck-image { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
-.gift-deck-placeholder { padding: .65rem; font-size: .84rem; }
+.gift-deck-card:focus-visible .gift-deck-number {
+  color: #fffaf1;
+  background: var(--berry);
+}
+.gift-deck-image {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+.gift-deck-placeholder { pointer-events: none; padding: .65rem; font-size: .84rem; }
+.gift-deck-placeholder[data-description="true"] {
+  display: -webkit-box;
+  -webkit-line-clamp: 6;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  padding: 0 .55rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.gift-deck-number {
+  pointer-events: none;
+  position: absolute;
+  top: 12px;
+  left: 3px;
+  display: grid;
+  place-items: center;
+  min-width: 16px;
+  height: 21px;
+  padding-inline: 2px;
+  border-radius: 4px;
+  background: #fbefdf;
+  box-shadow: 0 0 0 1px #b1848b55;
+  color: var(--berry);
+  font: 700 .72rem/1 var(--sans);
+}
+.gift-deck-card[data-side="1"] .gift-deck-number { left: auto; right: 3px; }
+.gift-deck-card[data-side="0"] .gift-deck-number { display: none; }
 .gift-deck-add {
   position: absolute;
-  z-index: 3;
-  left: calc(50% + var(--card-w) / 2 + var(--card-gap));
+  z-index: 20;
+  right: 0;
   top: 50%;
   transform: translateY(-50%);
   display: grid;
@@ -73,7 +123,7 @@
 .gift-deck-add:hover:not(:disabled) { background: #f7ebe7; }
 .gift-deck-add:disabled { opacity: .55; cursor: not-allowed; }
 .gift-deck-remove {
-  min-height: 40px;
+  min-height: 44px;
   padding: .3rem;
   background: none;
   border: 0;

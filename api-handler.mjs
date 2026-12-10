@@ -1,4 +1,5 @@
 import { randomBytes, randomInt } from 'node:crypto';
+import { createStateAccess } from './state-store.mjs';
 
 const WISH_LIMIT = 1_900_000;
 const COOKIE = 'santa_session';
@@ -115,7 +116,9 @@ function ensureWishIds(wishes) {
 }
 
 function normalizeWishes(value) {
-  if (!Array.isArray(value) || value.length > 50) throw Object.assign(new Error('wishes must be an array of at most 50 items'), { status: 400 });
+  if (!Array.isArray(value) || value.length > 6) {
+    throw Object.assign(new Error('Puedes guardar hasta 6 opciones de regalo.'), { status: 400 });
+  }
   return ensureWishIds(value.map((wish) => {
     if (!wish || typeof wish !== 'object' || Array.isArray(wish)) throw Object.assign(new Error('Invalid wish'), { status: 400 });
     const text = typeof wish.text === 'string' ? wish.text.trim().slice(0, 2000) : '';
@@ -157,31 +160,36 @@ function recipientWish({ canvas, ...wish }) {
   return { ...wish, isCanvas: true, canvasText };
 }
 
-function dashboard(state, participantId) {
+async function dashboard(store, participantId, known = {}) {
   const participant = PARTICIPANTS.find(p => p.id === participantId);
-  const wishes = ensureWishIds(state.wishes[participantId] || []);
-  const recipientId = state.revealed[participantId] && state.assignments?.[participantId];
+  const [wishes, recipientId] = await Promise.all([
+    known.wishes ?? store.readWishes(participantId),
+    Object.hasOwn(known, 'recipientId') ? known.recipientId : store.recipientOf(participantId)
+  ]);
   const recipient = recipientId
-    ? { ...PARTICIPANTS.find(p => p.id === recipientId), wishes: ensureWishIds(state.wishes[recipientId] || []).map(recipientWish) }
+    ? { ...PARTICIPANTS.find(p => p.id === recipientId), wishes: ensureWishIds(await store.readWishes(recipientId)).map(recipientWish) }
     : null;
-  return { participant, wishes, recipient };
+  return { participant, wishes: ensureWishIds(wishes), recipient };
 }
 
-function participantForSession(state, token) {
-  if (!token || !Object.hasOwn(state.sessions, token)) {
+async function participantForSession(store, token) {
+  const participantId = await store.readSession(token);
+  if (!PARTICIPANTS.some(participant => participant.id === participantId)) {
     throw Object.assign(new Error('Elige tu nombre para continuar.'), { status: 401 });
   }
-  return state.sessions[token];
+  return participantId;
 }
 
 export function createApi(store, { secureCookies = false } = {}) {
   const cookieOptions = `Path=/; HttpOnly; SameSite=Lax${secureCookies ? '; Secure' : ''}`;
+  const dataForRequest = store.forRequest ?? (() => createStateAccess(store));
   return async function handleApi(req, res, pathname) {
     try {
       if (req.method === 'GET' && pathname === '/api/participants') {
         return send(res, 200, { participants: PARTICIPANTS });
       }
 
+      const data = dataForRequest();
       if (req.method === 'POST' && pathname === '/api/session') {
         const body = await readJson(req);
         const participantId = body?.participantId;
@@ -190,57 +198,38 @@ export function createApi(store, { secureCookies = false } = {}) {
         }
         const token = randomBytes(32).toString('hex');
         const previousToken = parseCookies(req)[COOKIE];
-        const state = await store.update((next) => {
-          if (previousToken) delete next.sessions[previousToken];
-          next.sessions[token] = participantId;
-        });
-        return send(res, 200, dashboard(state, participantId), {
+        await data.startSession(token, participantId, previousToken);
+        return send(res, 200, await dashboard(data, participantId), {
           'set-cookie': `${COOKIE}=${token}; ${cookieOptions}; Max-Age=2592000`
         });
       }
 
       const token = parseCookies(req)[COOKIE];
       if (req.method === 'DELETE' && pathname === '/api/session') {
-        const state = await store.read();
-        if (token && Object.hasOwn(state.sessions, token)) {
-          await store.update((next) => { delete next.sessions[token]; });
-        }
+        await data.closeSession(token);
         return send(res, 200, { ok: true }, { 'set-cookie': `${COOKIE}=; ${cookieOptions}; Max-Age=0` });
       }
 
       if (req.method === 'GET' && pathname === '/api/dashboard') {
-        const state = await store.read();
-        return send(res, 200, dashboard(state, participantForSession(state, token)));
+        const participantId = await participantForSession(data, token);
+        return send(res, 200, await dashboard(data, participantId));
       }
 
       if (req.method === 'PUT' && pathname === '/api/wishes') {
+        const participantId = await participantForSession(data, token);
         const body = await readJson(req);
         const wishes = normalizeWishes(body?.wishes);
         if (Buffer.byteLength(JSON.stringify(wishes)) > WISH_LIMIT) {
           return send(res, 413, { error: 'El pedido es muy grande. Quita alguna foto o acorta la nota de voz.' });
         }
-        let participantId;
-        const state = await store.update((next) => {
-          participantId = participantForSession(next, token);
-          next.wishes[participantId] = wishes;
-        });
-        return send(res, 200, dashboard(state, participantId));
+        await data.saveWishes(participantId, wishes);
+        return send(res, 200, await dashboard(data, participantId, { wishes }));
       }
 
       if (req.method === 'POST' && pathname === '/api/reveal') {
-        let state = await store.read();
-        const participantId = participantForSession(state, token);
-        if (!state.revealed[participantId]) {
-          state = await store.update((next) => {
-            participantForSession(next, token);
-            if (!next.wishes[participantId]?.length) {
-              throw Object.assign(new Error('Guarda al menos una idea antes de girar.'), { status: 400 });
-            }
-            next.assignments ||= makeAssignments();
-            next.revealed[participantId] = true;
-          });
-        }
-        return send(res, 200, dashboard(state, participantId));
+        const participantId = await participantForSession(data, token);
+        const recipientId = await data.reveal(participantId, makeAssignments);
+        return send(res, 200, await dashboard(data, participantId, { recipientId }));
       }
 
       return send(res, 404, { error: 'No encontramos esa página.' });

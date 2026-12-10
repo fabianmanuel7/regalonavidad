@@ -43,7 +43,7 @@
     <section id="dashboard-view" class="dashboard-view" hidden>
       <div class="dashboard-heading">
         <div>
-          <h1>Hola, <span id="participant-name"></span><span class="heading-period">.</span></h1>
+          <h1 id="participant-name"></h1>
         </div>
         <button id="change-person" class="text-button" type="button"><span aria-hidden="true">↶</span> Cambiar de persona</button>
       </div>
@@ -65,11 +65,11 @@
                 </svg>
                 <span>Adjuntar imagen</span>
               </button>
-              <button id="take-gift-photo" class="gift-action" type="button">
+              <button id="add-gift-description" class="gift-action" type="button" aria-expanded="false" aria-controls="gift-description-panel">
                 <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M7 15h8l3-5h12l3 5h8a3 3 0 0 1 3 3v17a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V18a3 3 0 0 1 3-3Z"/><circle cx="24" cy="26" r="7"/>
+                  <path d="M8 10h24M8 18h17M8 26h11m10 1 7-7a5 5 0 0 1 7 7l-5 5a5 5 0 0 1-7 0m4-5a5 5 0 0 0-7 0l-5 5a5 5 0 0 0 7 7l7-7"/>
                 </svg>
-                <span>Tomar foto</span>
+                <span>Añadir texto o enlaces</span>
               </button>
               <button id="open-gift-canvas" class="gift-action" type="button">
                 <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -79,7 +79,12 @@
               </button>
             </div>
             <input id="gift-gallery" type="file" accept="image/*" multiple hidden>
-            <input id="gift-camera" type="file" accept="image/*" capture="environment" hidden>
+            <section id="gift-description-panel" class="gift-description-panel" aria-labelledby="gift-description-label" hidden>
+              <label id="gift-description-label" for="gift-description">Describe esta opción</label>
+              <textarea id="gift-description" rows="3" maxlength="2000" placeholder="Color, talla o pega el enlace del regalo…" aria-describedby="gift-description-hint"></textarea>
+              <p id="gift-description-hint">Los enlaces se podrán abrir al ver el pedido.</p>
+              <button id="done-gift-description" class="text-button" type="button">Listo</button>
+            </section>
             <p id="gift-audio-status" class="gift-audio-status" role="status"></p>
             <div id="gift-audio" class="gift-audio" hidden>
               <audio id="gift-audio-preview" controls preload="none" aria-label="Nota de voz"></audio>

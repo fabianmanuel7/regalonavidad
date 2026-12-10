@@ -149,8 +149,7 @@ button { color: inherit; }
 .dashboard-view { padding: 49px 0 30px; }
 .dashboard-heading { width: min(100%, 760px); margin-inline: auto; display: flex; justify-content: space-between; align-items: end; margin-bottom: 28px; }
 .dashboard-heading h1 { margin: 11px 0 5px; font: 600 clamp(36px, 4vw, 49px)/1.05 var(--serif); letter-spacing: -.035em; }
-.dashboard-heading h1 span:first-child { color: var(--berry); }
-.heading-period { color: var(--gold); }
+.dashboard-heading h1 { color: var(--berry); }
 .text-button { display: inline-flex; align-items: center; gap: 7px; margin-bottom: 4px; padding: 10px 0; border: 0; background: none; color: #7e8275; font-size: 11px; cursor: pointer; }
 .text-button:hover { color: var(--berry); }.text-button span { font-size: 17px; }
 .step-content { display: block; width: 100%; }
@@ -160,7 +159,7 @@ button { color: inherit; }
 #edit-wishes:hover { border-color: var(--gold); background: #f5eedf; }
 .card { border: 1px solid #e7e0d2; border-radius: 3px; background: rgba(255, 253, 247, .8); box-shadow: 0 10px 35px rgba(44, 50, 37, .045); }
 .dashboard-view[data-step='wishes'] .dashboard-heading { width: min(100%, 38rem); align-items: center; margin-bottom: 14px; }
-.dashboard-view[data-step='wishes'] .dashboard-heading h1 { margin: 0; font-size: clamp(1.4rem, 5.6vw, 2rem); }
+.dashboard-view[data-step='wishes'] .dashboard-heading h1 { margin: 0; font-size: clamp(1.9rem, 7vw, 2.6rem); }
 #gift-options { margin: .4rem auto 0; width: min(100%, 31rem); }
 .wishes-screen { width: min(100%, 38rem); margin-inline: auto; text-align: center; }
 .wishes-screen h2 {
@@ -294,3 +293,19 @@ button { color: inherit; }
     max-width: calc(100% - 2 * var(--page-gutter));
   }
 }
+
+
+.gift-description-panel {
+  width: min(100%, 31rem); margin: 1rem auto .8rem; padding: .85rem;
+  text-align: left; border: 1px solid #e5ddcf; border-radius: 6px; background: #fcf8ee;
+}
+.gift-description-panel label { display: block; color: var(--forest); font-weight: 650; margin-bottom: .45rem; }
+.gift-description-panel textarea {
+  display: block; box-sizing: border-box; width: 100%; min-height: 5rem; resize: vertical;
+  padding: .55rem .65rem; border: 1px solid #c3b39e; border-radius: 4px;
+  color: #30271f; background: #fffdf7; font: inherit; font-size: 16px;
+}
+.gift-description-panel textarea:focus-visible { outline: 2px solid var(--berry); outline-offset: 2px; }
+.gift-description-panel p { margin: .45rem 0 0; color: #685c52; font-size: .76rem; }
+.gift-description-panel .text-button { min-height: 44px; color: var(--berry); font-size: .86rem; margin: 0; }
+.recipient-wish a { color: var(--berry); text-decoration: underline; overflow-wrap: anywhere; }

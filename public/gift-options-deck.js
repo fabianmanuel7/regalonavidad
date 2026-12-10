@@ -1,4 +1,4 @@
-/** Display the selected gift at its original preview position. */
+/** Show every gift in a single hand with the selected card lifted in front. */
 export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove } = {}) {
   const doc = container.ownerDocument;
   function el(tag, part, text) {
@@ -38,6 +38,8 @@ export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove } = 
     image.decoding = 'async';
     image.hidden = true;
     const placeholder = el('span', 'placeholder');
+    const number = el('span', 'number');
+    number.setAttribute('aria-hidden', 'true');
     placeholder.setAttribute('aria-hidden', 'true');
     image.addEventListener('load', () => {
       if (!image.hasAttribute('src')) return;
@@ -48,10 +50,10 @@ export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove } = 
       image.hidden = true;
       placeholder.hidden = false;
     });
-    button.append(image, placeholder);
+    button.append(image, placeholder, number);
     button.addEventListener('click', () => onSelect?.(id));
     rail.append(button);
-    return { button, image, placeholder, preview: undefined };
+    return { button, image, placeholder, number, preview: undefined };
   }
 
   return {
@@ -70,20 +72,31 @@ export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove } = 
       const title = options[activeIndex]?.title || (activeIndex < 0 ? '' : 'Opción ' + (activeIndex + 1));
       if (heading.textContent !== title) heading.textContent = title;
       root.hidden = options.length === 0;
+      const gaps = Math.max(0, options.length - 1);
+      rail.style.setProperty('--fan-gaps', String(Math.max(1, gaps)));
+      rail.style.setProperty('--fan-count', String(options.length));
+      rail.style.setProperty('--fan-reserved', (14 + 22 * gaps) + 'px');
       options.forEach((option, index) => {
         if (!cards.has(option.id)) cards.set(option.id, makeCard(option.id));
         const card = cards.get(option.id);
-        const slot = Math.sign(index - activeIndex);
-        const visible = Math.abs(index - activeIndex) <= 1;
-        card.button.dataset.slot = String(slot);
-        card.button.dataset.visible = String(visible);
-        card.button.tabIndex = visible ? 0 : -1;
-        card.button.disabled = disabled || !visible;
-        card.button.setAttribute('aria-hidden', String(!visible));
-        card.button.setAttribute('aria-pressed', String(slot === 0));
-        card.button.setAttribute('aria-label', option.title || 'Opción ' + (index + 1));
-        card.placeholder.textContent = option.hasAudio ? 'Nota de voz' : 'Vista previa';
-        const preview = visible ? option.previewUrl || null : null;
+        const offset = index - activeIndex;
+        const distance = Math.abs(offset);
+        const side = Math.sign(offset);
+        const name = option.title || 'Opción ' + (index + 1);
+        card.button.dataset.side = String(side);
+        card.button.style.setProperty('--fan-index', String(index));
+        card.button.style.setProperty('--fan-depth', String(options.length + 1 - distance));
+        card.button.style.setProperty('--fan-tilt', side * Math.min(3.6, 1.05 + distance * .5) + 'deg');
+        card.button.style.setProperty('--fan-drop', Math.min(7, distance * 1.3) + 'px');
+        card.button.disabled = disabled;
+        card.button.setAttribute('aria-pressed', String(offset === 0));
+        card.button.setAttribute('aria-label', name);
+        card.number.textContent = String(index + 1);
+        const description = typeof option.description === 'string' ? option.description.trim() : '';
+        card.placeholder.dataset.description = String(Boolean(description));
+        const placeholder = description || (option.hasAudio ? 'Nota de voz' : 'Vista previa');
+        if (card.placeholder.textContent !== placeholder) card.placeholder.textContent = placeholder;
+        const preview = option.previewUrl || null;
         if (preview !== card.preview) {
           card.preview = preview;
           card.image.hidden = true;
@@ -91,8 +104,10 @@ export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove } = 
           if (preview) card.image.src = preview;
           else card.image.removeAttribute('src');
         }
+        if (rail.children[index] !== card.button) rail.insertBefore(card.button, rail.children[index] ?? null);
       });
       add.hidden = readOnly || !onAdd;
+      stage.dataset.hasAdd = String(!add.hidden);
       add.disabled = disabled || options.length >= maxOptions;
       remove.hidden = readOnly || !onRemove || options.length < 2;
       remove.disabled = disabled;

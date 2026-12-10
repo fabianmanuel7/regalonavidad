@@ -1,53 +1,189 @@
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import test from 'node:test';
+import { once } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
-import { BlobPreconditionFailedError } from '@vercel/blob';
+import { createApi } from '../api-handler.mjs';
 import { createBlobStore } from '../blob-store.mjs';
+import { blobStatePath } from '../vercel-handler.mjs';
 
-function mockBlob() {
-  let content;
-  let version = 0;
+const IDS = ['ana', 'luis', 'sofia', 'diego', 'carmen', 'mateo'];
+const stateKey = 'events/preview/state.json';
+const drawKey = 'events/preview/state-v2/draw.json';
+
+function mockBlob(legacy) {
+  const contents = new Map(legacy ? [[stateKey, JSON.stringify(legacy)]] : []);
+  const writes = [];
+  let duplicateDrawWrites = 0;
+  let hiddenDrawReads = 0;
   return {
-    async get(_name, options) {
+    contents,
+    writes,
+    get duplicateDrawWrites() { return duplicateDrawWrites; },
+    async get(name, options) {
       assert.deepEqual(options, { access: 'private', useCache: false });
-      const result = content === undefined ? null : {
-        statusCode: 200,
-        blob: { etag: `"${version}"` },
-        stream: new Response(content).body
-      };
+      const exists = contents.has(name);
+      const text = contents.get(name);
       await setImmediate();
-      return result;
+      if (name === drawKey && exists && hiddenDrawReads > 0) {
+        hiddenDrawReads--;
+        return null;
+      }
+      return exists ? { statusCode: 200, stream: new Response(text).body } : null;
     },
-    async put(_name, body, options) {
+    async put(name, body, options) {
       assert.equal(options.access, 'private');
       assert.equal(options.addRandomSuffix, false);
-      if (options.allowOverwrite && options.ifMatch !== `"${version}"`) {
-        throw new BlobPreconditionFailedError();
-      }
-      if (!options.allowOverwrite && content !== undefined) {
+      assert.equal(options.contentType, 'application/json');
+      assert.equal('ifMatch' in options, false);
+      await setImmediate();
+      if (name === drawKey) assert.equal(options.allowOverwrite, false);
+      if (!options.allowOverwrite && contents.has(name)) {
+        if (name === drawKey) {
+          duplicateDrawWrites++;
+          // Simulate one post-conflict read not yet seeing the winning object.
+          hiddenDrawReads++;
+        }
         throw new Error('Blob already exists');
       }
-      content = body;
-      version++;
+      writes.push(name);
+      contents.set(name, body);
     }
   };
 }
 
-test('concurrent instances create one state without losing other writes', async () => {
-  const shared = mockBlob();
-  const stores = Array.from({ length: 6 }, () => createBlobStore('test.json', shared));
+async function apiHarness(t, blob) {
+  // Separate application instances share a Blob service, with no shared
+  // in-process queue or cache to accidentally serialize the race.
+  const handlers = IDS.map(() => createApi(createBlobStore(stateKey, blob), { secureCookies: true }));
+  let count = 0;
+  const server = http.createServer((req, res) => handlers[count++ % handlers.length](req, res, req.url));
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(async () => {
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  });
+  const baseUrl = 'http://127.0.0.1:' + server.address().port;
 
-  await Promise.all(stores.map((store, index) => store.update((state) => {
-    state.wishes[index] = [{ text: String(index) }];
-    state.assignments ??= { firstWriter: index };
-  })));
+  async function request(method, path, body, cookie) {
+    const headers = { ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }) };
+    const res = await fetch(baseUrl + path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: res.status, cookie: res.headers.get('set-cookie')?.split(';', 1)[0], data: await res.json() };
+  }
 
-  const state = await stores[0].read();
-  assert.equal(Object.keys(state.wishes).length, 6);
-  assert.equal(state.assignments.firstWriter, 0);
+  async function login(participantId, previousCookie) {
+    const result = await request('POST', '/api/session', { participantId }, previousCookie);
+    assert.equal(result.status, 200);
+    assert.ok(result.cookie);
+    return result.cookie;
+  }
 
-  await Promise.all(stores.map((store, index) => store.update((next) => { next.revealed[index] = true; })));
-  const latest = await stores[0].read();
-  assert.equal(Object.keys(latest.revealed).length, 6);
-  assert.deepEqual(latest.assignments, state.assignments);
+  return { request, login };
+}
+
+test('six simultaneous saves and reveals share one assignment without losing anyone’s options', async (t) => {
+  const blob = mockBlob();
+  const { request, login } = await apiHarness(t, blob);
+  const cookies = await Promise.all(IDS.map(id => login(id)));
+
+  const noWish = await request('POST', '/api/reveal', undefined, cookies[0]);
+  assert.equal(noWish.status, 400);
+  assert.equal(blob.contents.has(drawKey), false);
+
+  const saved = await Promise.all(cookies.map((cookie, index) => request('PUT', '/api/wishes', {
+    participantId: IDS[(index + 1) % IDS.length],
+    wishes: [{ id: 'gift', text: 'Detalle para ' + IDS[index] }, { id: 'backup', text: 'Libro' }],
+  }, cookie)));
+  for (const [index, result] of saved.entries()) {
+    assert.equal(result.status, 200);
+    assert.equal(result.data.participant.id, IDS[index], 'session, not body, owns a write');
+    assert.deepEqual(result.data.wishes.map(wish => wish.text), ['Detalle para ' + IDS[index], 'Libro']);
+    assert.equal(result.data.recipient, null);
+  }
+
+  // Start all reveals with no draw. Mix in distinct participants editing
+  // their own options; saves and reveals share no mutable global Blob.
+  const [reveals, edits] = await Promise.all([
+    Promise.all(cookies.map(cookie => request('POST', '/api/reveal', undefined, cookie))),
+    Promise.all(cookies.map((cookie, index) => request('PUT', '/api/wishes', { wishes: [
+      { id: 'gift', text: 'Detalle editado para ' + IDS[index] },
+      { id: 'backup', text: 'Libro' },
+    ] }, cookie))),
+  ]);
+  assert.ok(edits.every(res => res.status === 200));
+  assert.ok(reveals.every(res => res.status === 200));
+  assert.equal(blob.writes.filter(key => key === drawKey).length, 1);
+  assert.ok(blob.duplicateDrawWrites > 0, 'exercise the concurrent first-draw loser');
+  assert.ok(!blob.writes.includes(stateKey), 'legacy blob is never rewritten');
+
+  const recipients = reveals.map(({ data }) => data.recipient.id);
+  assert.deepEqual([...recipients].sort(), [...IDS].sort());
+  assert.ok(recipients.every((recipient, index) => recipient !== IDS[index]));
+  const replay = await Promise.all(cookies.map(cookie => request('POST', '/api/reveal', undefined, cookie)));
+  for (const [index, result] of replay.entries()) {
+    assert.equal(result.status, 200);
+    assert.equal(result.data.recipient.id, recipients[index]);
+    assert.equal(result.data.wishes[0].text, 'Detalle editado para ' + IDS[index]);
+    assert.equal(result.data.recipient.wishes[0].text, 'Detalle editado para ' + recipients[index]);
+  }
+  assert.equal(blob.writes.filter(key => key === drawKey).length, 1);
+});
+
+test('legacy draw, old sessions and options are read without writing or replacing the old blob', async (t) => {
+  const legacyToken = 'c'.repeat(64);
+  const original = {
+    sessions: { [legacyToken]: 'ana' },
+    assignments: { ana: 'mateo', mateo: 'carmen', carmen: 'luis', luis: 'diego', diego: 'sofia', sofia: 'ana' },
+    revealed: { ana: true },
+    wishes: {
+      ana: [{ id: 'legacy-a', text: 'Un libro', audio: null, photos: [] }],
+      mateo: [{ id: 'legacy-m', text: 'Un tren', audio: null, photos: [] }],
+      luis: [{ id: 'legacy-l', text: 'Un juego', audio: null, photos: [] }]
+    }
+  };
+  const blob = mockBlob(original);
+  const { request, login } = await apiHarness(t, blob);
+  const legacyCookie = 'santa_session=' + legacyToken;
+  const existing = await request('GET', '/api/dashboard', undefined, legacyCookie);
+  assert.equal(existing.status, 200);
+  assert.equal(existing.data.wishes[0].id, 'legacy-a');
+  assert.equal(existing.data.recipient.id, 'mateo');
+  assert.equal(existing.data.recipient.wishes[0].text, 'Un tren');
+
+  const luis = await login('luis', legacyCookie);
+  assert.equal((await request('GET', '/api/dashboard', undefined, legacyCookie)).status, 401);
+  const revealed = await request('POST', '/api/reveal', undefined, luis);
+  assert.equal(revealed.status, 200);
+  assert.equal(revealed.data.recipient.id, 'diego');
+  assert.equal(blob.contents.has(drawKey), false, 'never creates a competing draw beside legacy assignments');
+
+  // Empty new data must replace, not revive, the legacy wished content.
+  assert.deepEqual((await request('PUT', '/api/wishes', { wishes: [] }, luis)).data.wishes, []);
+  assert.deepEqual((await request('GET', '/api/dashboard', undefined, luis)).data.wishes, []);
+  assert.equal(blob.contents.get(stateKey), JSON.stringify(original));
+
+  await request('DELETE', '/api/session', undefined, luis);
+  assert.equal((await request('GET', '/api/dashboard', undefined, luis)).status, 401);
+});
+
+test('rejects a seventh option without replacing an existing six-option request', async (t) => {
+  const { request, login } = await apiHarness(t, mockBlob());
+  const cookie = await login('sofia');
+  const wishes = Array.from({ length: 6 }, (_, index) => ({ id: 'gift-' + index, text: 'Regalo ' + index }));
+  const stored = await request('PUT', '/api/wishes', { wishes }, cookie);
+  assert.equal(stored.status, 200);
+  const rejected = await request('PUT', '/api/wishes', { wishes: [...wishes, { text: 'Otra idea' }] }, cookie);
+  assert.equal(rejected.status, 400);
+  assert.equal((await request('GET', '/api/dashboard', undefined, cookie)).data.wishes.length, 6);
+});
+
+
+test('production storage path stays stable and preview deployment paths are isolated', () => {
+  const first = 'regalonavidad-first.vercel.app';
+  const second = 'regalonavidad-second.vercel.app';
+  assert.equal(blobStatePath({ VERCEL_ENV: 'production', VERCEL_URL: first }), 'regalonavidad/production/state.json');
+  assert.equal(blobStatePath({ VERCEL_ENV: 'preview', VERCEL_URL: first }), `regalonavidad/preview/${first}/state.json`);
+  assert.notEqual(blobStatePath({ VERCEL_ENV: 'preview', VERCEL_URL: first }), blobStatePath({ VERCEL_ENV: 'preview', VERCEL_URL: second }));
+  assert.equal(blobStatePath({ VERCEL_ENV: 'preview', VERCEL_URL: '../production' }), 'regalonavidad/preview/state.json');
+  assert.equal(blobStatePath({}), 'regalonavidad/preview/state.json');
 });

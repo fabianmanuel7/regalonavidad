@@ -38,3 +38,58 @@ export function createFileStore(filename) {
 
   return { read, update };
 }
+
+
+export function requireWishes(wishes) {
+  if (!wishes?.length) {
+    throw Object.assign(new Error('Guarda al menos una idea antes de girar.'), { status: 400 });
+  }
+}
+
+// Local/file mode keeps its serialized single-document transaction and uses
+// the same operation contract as hosted Blob mode.
+export function createStateAccess(store) {
+  async function readWishes(id) {
+    return (await store.read()).wishes[id] || [];
+  }
+
+  async function saveWishes(id, wishes) {
+    await store.update((state) => { state.wishes[id] = wishes; });
+  }
+
+  async function readSession(token) {
+    const state = await store.read();
+    return token && Object.hasOwn(state.sessions, token) ? state.sessions[token] : null;
+  }
+
+  async function startSession(token, participantId, previousToken) {
+    await store.update((state) => {
+      if (previousToken) delete state.sessions[previousToken];
+      state.sessions[token] = participantId;
+    });
+  }
+
+  async function closeSession(token) {
+    if (await readSession(token)) await store.update((state) => { delete state.sessions[token]; });
+  }
+
+  async function recipientOf(id) {
+    const state = await store.read();
+    return state.revealed[id] ? state.assignments?.[id] || null : null;
+  }
+
+  async function reveal(id, makeAssignments) {
+    const current = await store.read();
+    if (current.revealed[id]) return current.assignments?.[id] || null;
+    const state = await store.update((next) => {
+      if (!next.revealed[id]) {
+        requireWishes(next.wishes[id]);
+        next.assignments ||= makeAssignments();
+        next.revealed[id] = true;
+      }
+    });
+    return state.assignments?.[id] || null;
+  }
+
+  return { readWishes, saveWishes, readSession, closeSession, startSession, recipientOf, reveal };
+}

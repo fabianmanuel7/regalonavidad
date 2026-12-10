@@ -1,5 +1,6 @@
 import { openGiftCanvas } from './gift-canvas.js';
 import { mountGiftOptionsDeck } from './gift-options-deck.js';
+import { renderGiftDescription } from './gift-links.js';
 
 const $ = (selector) => document.querySelector(selector);
 const identityView = $('#identity-view');
@@ -14,7 +15,11 @@ const recordLabel = $('#record-label');
 const audioStatus = $('#gift-audio-status');
 const removeAudio = $('#remove-gift-audio');
 const galleryButton = $('#attach-gift-image');
-const cameraButton = $('#take-gift-photo');
+const descriptionButton = $('#add-gift-description');
+const descriptionField = $('#gift-description');
+const descriptionPanel = $('#gift-description-panel');
+const descriptionDone = $('#done-gift-description');
+let descriptionOpen = false;
 const canvasButton = $('#open-gift-canvas');
 const changeButton = $('#change-person');
 const saveButton = $('#save-wishes');
@@ -26,7 +31,7 @@ let selectedParticipant = -1;
 let dashboard;
 let draft;
 let drafts = [];
-const maxOptions = 50;
+const maxOptions = 6;
 let recorder;
 let wheelRotation = 0;
 let busy = false;
@@ -70,6 +75,7 @@ function loadGiftDraft(wishes) {
   drafts = wishes.length ? structuredClone(wishes) : [newGiftDraft()];
   draft = drafts.find(({ id }) => id === activeId) || drafts[0];
   audioStatus.textContent = '';
+  descriptionOpen = false;
   drawGiftDraft();
 }
 
@@ -79,6 +85,7 @@ const deck = mountGiftOptionsDeck($('#gift-options'), {
     const option = drafts.find((item) => item.id === id);
     if (!option || option === draft) return;
     draft = option;
+    descriptionOpen = false;
     audioStatus.textContent = '';
     announce();
     drawGiftDraft();
@@ -87,6 +94,7 @@ const deck = mountGiftOptionsDeck($('#gift-options'), {
     if (busy || recorder || editingCanvas || drafts.length >= maxOptions) return;
     draft = newGiftDraft();
     drafts.push(draft);
+    descriptionOpen = false;
     audioStatus.textContent = '';
     announce();
     drawGiftDraft();
@@ -98,6 +106,7 @@ const deck = mountGiftOptionsDeck($('#gift-options'), {
     if (hasContent(drafts[index]) && !window.confirm('¿Quitar esta opción de regalo de tu pedido?')) return;
     drafts.splice(index, 1);
     if (draft.id === id) draft = drafts[Math.min(index, drafts.length - 1)];
+    descriptionOpen = false;
     audioStatus.textContent = '';
     announce();
     drawGiftDraft();
@@ -106,14 +115,22 @@ const deck = mountGiftOptionsDeck($('#gift-options'), {
 
 function renderGiftOptions() {
   deck.render({
-    options: drafts.map(({ id, photos, audio }) => ({ id, previewUrl: photos[0], hasAudio: Boolean(audio) })),
+    options: drafts.map(({ id, photos, audio, text }) => ({ id, previewUrl: photos[0], hasAudio: Boolean(audio), description: text.trim() })),
     activeId: draft?.id,
     maxOptions,
     disabled: busy || Boolean(recorder) || editingCanvas
   });
 }
 
+function renderDescription() {
+  descriptionField.value = draft?.text || '';
+  descriptionPanel.hidden = !descriptionOpen;
+  descriptionButton.setAttribute('aria-expanded', String(descriptionOpen));
+  descriptionButton.querySelector('span').textContent = draft?.text.trim() ? 'Editar texto o enlaces' : 'Añadir texto o enlaces';
+}
+
 function drawGiftDraft() {
+  renderDescription();
   const audio = $('#gift-audio-preview');
   const note = draft?.audio;
   if (note && audio.getAttribute('src') !== note) audio.src = note;
@@ -260,7 +277,9 @@ function announceBusy(active) {
   saveButton.disabled = editing;
   changeButton.disabled = editing;
   galleryButton.disabled = editing;
-  cameraButton.disabled = editing;
+  descriptionButton.disabled = editing;
+  descriptionField.disabled = editing;
+  descriptionDone.disabled = editing;
   canvasButton.disabled = editing;
   removeAudio.disabled = editing;
   recordButton.disabled = active || editingCanvas || Boolean(recorder && recorder.media?.state !== 'recording');
@@ -271,12 +290,7 @@ function announceBusy(active) {
 
 function initialGiftScene(option) {
   if (option.canvas) return structuredClone(option.canvas);
-  const textParts = option.text.match(/.{1,120}(?:\s|$)|.{1,120}/gsu) ?? [];
-  const layers = [
-    ...textParts.map((part) => part.trim()).filter(Boolean)
-      .map((text) => ({ type: 'text', text, color: '#382b26' })),
-    ...option.photos.map((src) => ({ type: 'image', src }))
-  ];
+  const layers = option.photos.map((src) => ({ type: 'image', src }));
   const columns = layers.length <= 2 ? 1 : Math.ceil(Math.sqrt(layers.length));
   const rows = Math.ceil(layers.length / columns);
   return { layers: layers.map((layer, index) => ({
@@ -308,7 +322,6 @@ async function editGiftCanvas(origin, files = []) {
     if (result) {
       draft.canvas = result.scene;
       draft.photos = result.preview && result.scene.layers.length ? [result.preview] : [];
-      draft.text = '';
       drawGiftDraft();
     }
     if (failedImages) announce('Alguna foto no se pudo abrir. Prueba con una imagen JPG, PNG o WebP.');
@@ -488,7 +501,7 @@ function showResult() {
     item.append(title);
     if (wish.text) {
       const content = document.createElement('p');
-      content.textContent = wish.text;
+      renderGiftDescription(content, wish.text);
       item.append(content);
     }
     if (wish.audio) {
@@ -519,21 +532,37 @@ removeAudio.addEventListener('click', () => {
 
 canvasButton.addEventListener('click', () => editGiftCanvas(canvasButton));
 
-for (const [button, input] of [[galleryButton, $('#gift-gallery')], [cameraButton, $('#gift-camera')]]) {
-  button.addEventListener('click', () => input.click());
-  input.addEventListener('change', () => {
-    const files = Array.from(input.files);
-    input.value = '';
-    if (files.length) editGiftCanvas(button, files);
-  });
-}
+const galleryInput = $('#gift-gallery');
+galleryButton.addEventListener('click', () => galleryInput.click());
+galleryInput.addEventListener('change', () => {
+  const files = Array.from(galleryInput.files);
+  galleryInput.value = '';
+  if (files.length) editGiftCanvas(galleryButton, files);
+});
+
+descriptionButton.addEventListener('click', () => {
+  if (!draft || busy || recorder || editingCanvas) return;
+  descriptionOpen = !descriptionOpen;
+  renderDescription();
+  if (descriptionOpen) descriptionField.focus();
+});
+descriptionDone.addEventListener('click', () => {
+  descriptionOpen = false;
+  renderDescription();
+  descriptionButton.focus();
+});
+descriptionField.addEventListener('input', () => {
+  if (!draft) return;
+  draft.text = descriptionField.value;
+  renderGiftOptions();
+});
 
 wishForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   if (busy || recorder || editingCanvas) return;
   const wishes = drafts.filter(hasContent);
   if (!wishes.length && !dashboard.recipient) {
-    announce('Añade algo en el editor o graba una nota de voz para continuar.');
+    announce('Añade texto, una imagen o una nota de voz para continuar.');
     canvasButton.focus();
     return;
   }
