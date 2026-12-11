@@ -30,6 +30,11 @@ const wishForm = $('#wish-form');
 const recordButton = $('#record-gift');
 const recordLabel = $('#record-label');
 const audioStatus = $('#gift-audio-status');
+const audioTimer = document.createElement('p');
+audioTimer.className = audioStatus.className;
+audioTimer.setAttribute('role', 'timer');
+audioStatus.after(audioTimer);
+const recordingLimitMs = 60_000;
 const removeAudio = $('#remove-gift-audio');
 const galleryButton = $('#attach-gift-image');
 const descriptionButton = $('#add-gift-description');
@@ -533,6 +538,11 @@ async function recordAudio() {
     return;
   }
   let stream;
+  let clock;
+  const clearRecordingClock = () => {
+    clearInterval(clock);
+    audioTimer.textContent = '';
+  };
   recorder = {};
   announceBusy(busy);
   audioStatus.textContent = 'Esperando permiso del micrófono…';
@@ -548,6 +558,7 @@ async function recordAudio() {
     });
     media.addEventListener('stop', async () => {
       clearTimeout(timeout);
+      clearRecordingClock();
       announceBusy(busy);
       stream.getTracks().forEach((track) => track.stop());
       recordLabel.textContent = 'Grabar nota de voz';
@@ -568,6 +579,7 @@ async function recordAudio() {
     });
     media.addEventListener('error', () => {
       clearTimeout(timeout);
+      clearRecordingClock();
       stream.getTracks().forEach((track) => track.stop());
       recorder = null;
       recordLabel.textContent = 'Grabar nota de voz';
@@ -578,11 +590,23 @@ async function recordAudio() {
     announceBusy(busy);
     recordButton.focus({ preventScroll: true });
     recordLabel.textContent = 'Detener grabación';
-    audioStatus.textContent = 'Grabando…';
+    audioStatus.textContent = '';
+    const startedAt = performance.now();
+    const elapsedLabel = (seconds) =>
+      Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    const limitSeconds = recordingLimitMs / 1000;
+    const updateRecordingClock = () => {
+      const seconds = Math.min(limitSeconds, Math.floor((performance.now() - startedAt) / 1000));
+      const label = 'Grabando… ' + elapsedLabel(seconds) + ' / ' + elapsedLabel(limitSeconds);
+      if (audioTimer.textContent !== label) audioTimer.textContent = label;
+    };
+    updateRecordingClock();
+    clock = setInterval(updateRecordingClock, 250);
     timeout = setTimeout(() => {
       if (media.state === 'recording') media.stop();
-    }, 60_000);
+    }, recordingLimitMs);
   } catch {
+    clearRecordingClock();
     stream?.getTracks().forEach((track) => track.stop());
     recorder = null;
     audioStatus.textContent = 'No pudimos usar el micrófono. Revisa el permiso del navegador.';
