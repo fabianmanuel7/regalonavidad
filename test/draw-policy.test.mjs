@@ -246,3 +246,29 @@ test('directed amendments preserve a compliant draw and only start a new round w
   assert.equal(files.get(draw3),original);
   assert.ok(files.has(wish3));
 });
+
+test('warm dashboard coalesces round 4 misses briefly, but mutations see activation immediately', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const people = Array.from({ length: 21 }, (_, i) => ({ id: 'p' + i, name: String(i) }));
+  const rounds = { 'regalonavidad/family-2026-round-3-config.json': { policy: { blockedPairs: [], halfChanceGroups: [] } } };
+  const r4 = 'regalonavidad/family-2026-round-4-config.json';
+  let lookups = 0;
+  const blob = { async get(key) {
+    if (key === r4) lookups++;
+    return rounds[key] ? { statusCode: 200, stream: new Response(JSON.stringify(rounds[key])).body } : null;
+  } };
+  const config = createLiveDrawConfig({ enabled: true, blob });
+  const reads = () => config.edition(people, { allowReadCache: true });
+  const mutations = () => config.edition(people);
+  assert.match((await reads()).statePath, /round-3/);
+  await Promise.all(Array.from({ length: 8 }, reads));
+  assert.equal(lookups, 1);
+  t.mock.timers.tick(30_001);
+  await Promise.all(Array.from({ length: 8 }, reads));
+  assert.equal(lookups, 2);
+  rounds[r4] = rounds['regalonavidad/family-2026-round-3-config.json'];
+  assert.match((await reads()).statePath, /round-3/);
+  assert.match((await mutations()).statePath, /round-4/);
+  assert.match((await reads()).statePath, /round-4/);
+  assert.equal(lookups, 3);
+});

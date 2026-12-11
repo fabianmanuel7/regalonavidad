@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { createECDH, createHash, randomBytes } from 'node:crypto';
 import webPush from 'web-push';
+import { get as sdkGet } from '@vercel/blob';
+import { MockAgent, getGlobalDispatcher, setGlobalDispatcher } from 'undici';
 import { createGiftAlerts } from '../gift-alerts.mjs';
 import { createIphoneReminders } from '../iphone-reminders.mjs';
 import test from 'node:test';
@@ -318,9 +320,18 @@ test('compact refresh avoids loading own wish; lazy media remains private and ba
   const blob = mockBlob();
   const reads = [];
   const previousGet = blob.get;
-  blob.get = async (name, opts) => {
+  let conditionals = 0;
+  blob.get = async (name, { ifNoneMatch, ...opts }) => {
     reads.push(name);
-    return previousGet(name, opts);
+    if (ifNoneMatch) conditionals++;
+    const result = await previousGet(name, opts);
+    if (!result || !name.includes('/wishes/')) return result;
+    const etag = '"' + createHash('sha1').update(blob.contents.get(name)).digest('hex') + '"';
+    if (etag === ifNoneMatch) {
+      await result.stream.cancel();
+      return { statusCode: 304, stream: null, blob: { etag } };
+    }
+    return { ...result, blob: { etag } };
   };
   const { login, request, rawRequest } = await apiHarness(t, blob, {
     drawAssignments: () => Object.fromEntries(IDS.map((id, index) => [id, IDS[(index + 1) % IDS.length]]))
@@ -352,13 +363,23 @@ test('compact refresh avoids loading own wish; lazy media remains private and ba
   assert.deepEqual(legacy.data.recipient.wishes[0].photos, [firstPhoto, secondPhoto]);
   reads.length = 0;
   const before = blob.writes.length;
-  const refresh = await request('GET', '/api/dashboard?view=recipient&rev=' + compact.data.revision, undefined, giver);
+  assert.match(compact.data.validator, /^[A-Za-z0-9_.-]+$/);
+  const refreshUrl = '/api/dashboard?view=recipient&rev=' + compact.data.revision;
+  const refresh = await request('GET', refreshUrl, undefined, giver, { 'X-Gift-Validator': compact.data.validator });
+  assert.equal(conditionals, 1);
   assert.equal(refresh.res.headers.get('cache-control'), 'no-store');
   assert.deepEqual(refresh.data, { unchanged: true, revision: compact.data.revision });
   assert.equal(reads.length, 3);
   assert.equal(reads.some(key => key === drawKey), false);
   assert.equal(reads.some(key => key.endsWith('/wishes/' + IDS[0] + '.json')), false);
-  const media = await rawRequest('GET', wish.audio, giver, { range: 'bytes=1-2' });
+  const forged = 'eA.' + 'A'.repeat(43);
+  assert.equal((await request('GET', refreshUrl, undefined, giver, { 'X-Gift-Validator': forged })).data.unchanged, true);
+  assert.equal(conditionals, 1); // unauthenticated validator fell back, not forwarded
+  const otherSession = await login(IDS[0]);
+  assert.equal((await request('GET', refreshUrl, undefined, otherSession, { 'X-Gift-Validator': compact.data.validator })).data.unchanged, true);
+  assert.equal(conditionals, 1); // identical wish, but different session
+  const media = await rawRequest('GET', wish.audio, giver, { range: 'bytes=1-2', 'X-Gift-Validator': compact.data.validator });
+  assert.equal(conditionals, 1); // old media URLs are still authorized and validated separately
   assert.equal(media.status, 206);
   assert.equal(media.headers.get('content-range'), 'bytes 1-2/4');
   assert.match(media.headers.get('cache-control'), /no-store/);
@@ -366,15 +387,54 @@ test('compact refresh avoids loading own wish; lazy media remains private and ba
   assert.equal(await (await rawRequest('GET', wish.photos[1], giver)).text(), 'efgh');
   assert.equal((await rawRequest('GET', wish.audio)).status, 401);
   assert.equal((await rawRequest('GET', wish.audio, other)).status, 404);
-  assert.equal(blob.writes.length, before);
+  assert.equal(blob.writes.length, before + 1); // only the deliberate second login inserted a session
   await request('PUT', '/api/wishes', { wishes: [{ text: 'Unrelated wish' }] }, other);
   await request('POST', '/api/reveal', undefined, other);
   assert.equal((await rawRequest('GET', wish.audio, other)).status, 404);
   await request('PUT', '/api/wishes', { wishes: [{ ...options[0], text: 'Edited' }] }, recipient);
-  const changed = await request('GET', '/api/dashboard?view=recipient&rev=' + compact.data.revision, undefined, giver);
+  const changed = await request('GET', refreshUrl, undefined, giver, { 'X-Gift-Validator': compact.data.validator });
+  assert.equal(conditionals, 2);
   assert.notEqual(changed.data.revision, compact.data.revision);
   assert.equal(changed.data.recipient.wishes[0].text, 'Edited');
   assert.equal((await rawRequest('GET', wish.audio, giver)).status, 404);
   await request('DELETE', '/api/session', undefined, giver);
   assert.equal((await rawRequest('GET', changed.data.recipient.wishes[0].audio, giver)).status, 401);
+});
+
+
+test('v2-only store returns pending with one lookup and the default keeps legacy fallback', async () => {
+  const blob = mockBlob({ wishes: { ana: [{ text: 'Old edition' }] } });
+  const original = blob.get;
+  const reads = [];
+  blob.get = (path, options) => {
+    reads.push(path);
+    return original(path, options);
+  };
+  assert.deepEqual(await createBlobStore(stateKey, blob, undefined, { v2Only: true }).forRequest().readWishes('ana'), []);
+  assert.deepEqual(reads, ['events/preview/state-v2/wishes/ana.json']);
+  reads.length = 0;
+  assert.deepEqual(await createBlobStore(stateKey, blob).forRequest().readWishes('ana'), [{ text: 'Old edition' }]);
+  assert.deepEqual(reads, ['events/preview/state-v2/wishes/ana.json', stateKey]);
+});
+
+test('pinned Blob SDK does not download a conditionally unchanged private wish', async (t) => {
+  const etag = '"stable-etag"';
+  const originalDispatcher = getGlobalDispatcher();
+  const agent = new MockAgent();
+  agent.disableNetConnect();
+  setGlobalDispatcher(agent);
+  t.after(async () => {
+    setGlobalDispatcher(originalDispatcher);
+    await agent.close();
+  });
+  agent.get('https://sdkmock.private.blob.vercel-storage.com').intercept({
+    path: '/test/wishes/p1.json?cache=0', method: 'GET', headers: { 'if-none-match': etag },
+  }).reply(304, '', { headers: { etag } });
+  const doc = await sdkGet('test/wishes/p1.json', {
+    token: 'vercel_blob_rw_sdkmock_testtoken', access: 'private', useCache: false, ifNoneMatch: etag
+  });
+  agent.assertNoPendingInterceptors();
+  assert.equal(doc.statusCode, 304);
+  assert.equal(doc.stream, null);
+  assert.equal(doc.blob.etag, etag);
 });

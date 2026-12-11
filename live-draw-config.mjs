@@ -22,6 +22,7 @@ const ROUND3_DRAW = ROUND3_STATE.replace(/\.json$/, '') + '-v2/draw.json';
 const ROUND4_STATE = 'regalonavidad/family-2026-round-4/state.json';
 const ROUND4_CONFIG = 'regalonavidad/family-2026-round-4-config.json';
 const LIMIT = 8192;
+const ROUND4_MISS_TTL_MS = 30_000;
 const fingerprint = (policy) => createHash('sha256').update(JSON.stringify(policy)).digest('hex');
 
 function reply(res, status, payload) {
@@ -50,6 +51,16 @@ async function readBody(req) {
 export function createLiveDrawConfig({ blob = { get, list, put }, enabled = process.env.VERCEL_ENV === 'production', key = KEY, presetKey = PRESET_KEY, roundKey = ROUND_KEY, round3Key = ROUND3_KEY, amendKey = AMEND_KEY } = {}) {
   let configured;
   let nextRound;
+  let lastRound4Miss = -Infinity;
+  let round4Read;
+  function checkRound4() {
+    if (round4Read) return round4Read;
+    const started = Date.now();
+    return round4Read = readPrivate(ROUND4_CONFIG).then((config) => {
+      if (!config) lastRound4Miss = started;
+      return config;
+    }).finally(() => { round4Read = undefined; });
+  }
   async function readPrivate(path) {
     const result = await blob.get(path, { access: 'private', useCache: false });
     if (!result) return null;
@@ -99,10 +110,14 @@ export function createLiveDrawConfig({ blob = { get, list, put }, enabled = proc
     }
     return reply(res, 201, { reserved: true, existing: false });
   }
-  async function edition(people) {
+  async function edition(people, { allowReadCache = false } = {}) {
     if (!enabled) return null;
     if (nextRound?.statePath === ROUND4_STATE) return nextRound;
-    const replacement = await readPrivate(ROUND4_CONFIG);
+    // Only reads may tolerate a short negative cache. Mutations always check
+    // the authoritative config so a warm instance cannot write an old round.
+    if (allowReadCache && nextRound?.statePath === ROUND3_STATE &&
+        Date.now() - lastRound4Miss < ROUND4_MISS_TTL_MS) return nextRound;
+    const replacement = await checkRound4();
     if (replacement) {
       nextRound = { statePath: ROUND4_STATE, cookieName: 'santa_family_round4_2026', draw: createDrawSampler(people, replacement.policy).draw };
       return nextRound;

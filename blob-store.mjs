@@ -8,7 +8,7 @@ const SESSION_LIFETIME_MS = 2_592_000_000;
 const SESSION_TOKEN = /^[0-9a-f]{64}$/;
 const DRAW_READ_DELAYS = [0, 25, 75, 150, 300, 500];
 
-export function createBlobStore(pathname, blob = { get, list, put }, participants = PARTICIPANTS) {
+export function createBlobStore(pathname, blob = { get, list, put }, participants = PARTICIPANTS, { v2Only = false } = {}) {
   const prefix = pathname.replace(/\.json$/, '') + '-v2';
   const drawPath = `${prefix}/draw.json`;
   const claimsReadyPath = `${prefix}/name-claims-seeded.json`;
@@ -74,11 +74,21 @@ export function createBlobStore(pathname, blob = { get, list, put }, participant
     // Old state is never overwritten by the new implementation. Fetch it once
     // only if a requested document still lives in the old layout.
     let legacyRead;
-    const legacy = () => legacyRead ??= readJson(pathname).then((state) => hydrateState(state || {}));
+    const legacy = () => legacyRead ??= (v2Only ? Promise.resolve(hydrateState({}))
+      : readJson(pathname).then((state) => hydrateState(state || {})));
 
+    async function readWishSnapshot(id, ifNoneMatch) {
+      const current = await blob.get(wishPath(id), {
+        access: 'private', useCache: false, ...(ifNoneMatch ? { ifNoneMatch } : {}),
+      });
+      if (!current) return { wishes: (await legacy()).wishes[id] || [] };
+      if (current.statusCode === 304 && ifNoneMatch) return { unchanged: true };
+      if (current.statusCode !== 200 || !current.stream) throw new Error('Vercel Blob returned no wish document');
+      const { wishes } = await new Response(current.stream).json();
+      return { wishes, etag: current.blob?.etag };
+    }
     async function readWishes(id) {
-      const current = await readJson(wishPath(id));
-      return current === null ? (await legacy()).wishes[id] || [] : current.wishes;
+      return (await readWishSnapshot(id)).wishes;
     }
 
     function saveWishes(id, wishes) {
@@ -170,7 +180,7 @@ export function createBlobStore(pathname, blob = { get, list, put }, participant
       return recipientInDraw(assignments, id);
     }
 
-    return { readWishes, saveWishes, readSession, closeSession, startSession, claimName, recipientOf, giverFor, reveal };
+    return { readWishes, readWishSnapshot, saveWishes, readSession, closeSession, startSession, claimName, recipientOf, giverFor, reveal };
   }
 
   return { forRequest };

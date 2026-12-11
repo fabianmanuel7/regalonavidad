@@ -40,10 +40,12 @@ export function endpoint(pathname) {
       const participants = await family.roster();
       if (pathname === '/api/family-draw-install') return await liveDraw.install(req, res, participants);
       if (!participants) return await handleDemo(req, res, pathname);
-      const configured = pathname === '/api/participants' ? null : await liveDraw.edition(participants);
+      const configured = pathname === '/api/participants' ? null : await liveDraw.edition(participants, { allowReadCache: req.method === 'GET' && pathname === '/api/dashboard' });
       if (configured) {
         if (liveStatePath !== configured.statePath) {
-          liveHandler = createApi(createBlobStore(configured.statePath, undefined, participants), {
+          liveHandler = createApi(createBlobStore(configured.statePath, undefined, participants, {
+            v2Only: configured.statePath === 'regalonavidad/family-2026-round-3/state.json',
+          }), {
             participants,
             cookieName: configured.cookieName,
             deviceNotice: true,

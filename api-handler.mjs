@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
 import { createStateAccess } from './state-store.mjs';
 import { PARTICIPANTS } from './participants.mjs';
 
@@ -163,15 +163,40 @@ function mediaParts(value, type) {
   return match && match[1] === type && (type !== 'image' || INLINE_IMAGE_TYPES.has(match[2])) ? match : null;
 }
 
-async function compactRecipient(store, participants, giver, query, req, res) {
+const REVISION = /^[a-f0-9]{64}$/;
+const BLOB_ETAG = /^(?:W\/)?"[A-Za-z0-9_.:+\/-]{1,128}"$/;
+function signValidator(token, scope, revision, etag) {
+  const value = Buffer.from(etag).toString('base64url');
+  const sig = createHmac('sha256', token).update(JSON.stringify([scope, revision, value])).digest('base64url');
+  return value + '.' + sig;
+}
+function verifiedETag(header, token, scope, revision) {
+  if (typeof header !== 'string' || !/^[A-Za-z0-9_-]{4,180}\.[A-Za-z0-9_-]{43}$/.test(header) ||
+      !REVISION.test(revision || '')) return undefined;
+  const value = header.split('.')[0];
+  const etag = Buffer.from(value, 'base64url').toString('utf8');
+  if (!BLOB_ETAG.test(etag)) return undefined;
+  const expected = signValidator(token, scope, revision, etag);
+  return expected.length === header.length && timingSafeEqual(Buffer.from(header), Buffer.from(expected)) ? etag : undefined;
+}
+
+async function compactRecipient(store, participants, giver, query, req, res, token, cookieName) {
   const id = await store.recipientOf(giver);
   if (!id) return query.get('view') === 'media'
     ? send(res, 404, { error: 'Archivo no disponible.' }) : send(res, 200, { recipient: null });
   const person = participants.find(person => person.id === id);
   if (!person) return send(res, 200, { recipient: null });
-  const wishes = ensureWishIds(await store.readWishes(id)).map(recipientWish);
+  const mediaView = query.get('view') === 'media';
+  const requested = query.get('rev');
+  const scope = [cookieName, giver, id];
+  const snapshot = store.readWishSnapshot
+    ? await store.readWishSnapshot(id, mediaView ? undefined :
+      verifiedETag(req.headers['x-gift-validator'], token, scope, requested))
+    : { wishes: await store.readWishes(id) };
+  if (snapshot.unchanged) return send(res, 200, { unchanged: true, revision: requested });
+  const wishes = ensureWishIds(snapshot.wishes).map(recipientWish);
   const revision = recipientRevision(id, wishes);
-  if (query.get('view') === 'media') {
+  if (mediaView) {
     const option = query.get('option') || '';
     const slot = query.get('slot') || '';
     const wish = /^\d$/.test(option) && wishes[Number(option)];
@@ -201,9 +226,10 @@ async function compactRecipient(store, participants, giver, query, req, res) {
     res.writeHead(200, { ...headers, 'content-length': buffer.length });
     return res.end(buffer);
   }
-  if (query.get('rev') === revision) return send(res, 200, { unchanged: true, revision });
+  const validator = BLOB_ETAG.test(snapshot.etag || '') ? signValidator(token, scope, revision, snapshot.etag) : undefined;
+  if (requested === revision) return send(res, 200, { unchanged: true, revision, validator });
   return send(res, 200, {
-    revision,
+    revision, validator,
     recipient: { ...person, wishes: compactWishes(wishes, revision) },
   });
 }
@@ -221,16 +247,18 @@ function compactWishes(wishes, revision) {
   }));
 }
 
-async function dashboard(store, participants, participantId, known = {}) {
+async function dashboard(store, participants, participantId, known = {}, compact = false) {
   const participant = participants.find(p => p.id === participantId);
   const [wishes, recipientId] = await Promise.all([
     known.wishes ?? store.readWishes(participantId),
     Object.hasOwn(known, 'recipientId') ? known.recipientId : store.recipientOf(participantId)
   ]);
+  const snapshot = recipientId && (compact && store.readWishSnapshot
+    ? await store.readWishSnapshot(recipientId) : { wishes: await store.readWishes(recipientId) });
   const recipient = recipientId
-    ? { ...participants.find(p => p.id === recipientId), wishes: ensureWishIds(await store.readWishes(recipientId)).map(recipientWish) }
+    ? { ...participants.find(p => p.id === recipientId), wishes: ensureWishIds(snapshot.wishes).map(recipientWish) }
     : null;
-  return { participant, wishes: ensureWishIds(wishes), recipient };
+  return { participant, wishes: ensureWishIds(wishes), recipient, etag: snapshot?.etag };
 }
 
 async function participantForSession(store, participants, token) {
@@ -246,11 +274,15 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
   const dataForRequest = store.forRequest ?? (() => createStateAccess(store));
   // Scope local backups to this browser session and edition without exposing its cookie.
   async function ownDashboard(data, participantId, token, req, known) {
-    const result = await dashboard(data, participants, participantId, known);
-    if (result.recipient && req.headers['x-gift-delivery'] === 'compact-v1') {
+    const compact = req.headers['x-gift-delivery'] === 'compact-v1';
+    const { etag, ...result } = await dashboard(data, participants, participantId, known, compact);
+    if (result.recipient && compact) {
       const revision = recipientRevision(result.recipient.id, result.recipient.wishes);
       result.recipient.wishes = compactWishes(result.recipient.wishes, revision);
       result.revision = revision;
+      if (BLOB_ETAG.test(etag || '')) {
+        result.validator = signValidator(token, [cookieName, participantId, result.recipient.id], revision, etag);
+      }
     }
     return { ...result, draftScope: createHash('sha256').update(cookieName + ':' + token).digest('hex') };
   }
@@ -296,7 +328,7 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
         const participantId = await participantForSession(data, participants, token);
         const query = new URL(req.url ?? pathname, 'http://localhost').searchParams;
         if (['recipient', 'media'].includes(query.get('view'))) {
-          return await compactRecipient(data, participants, participantId, query, req, res);
+          return await compactRecipient(data, participants, participantId, query, req, res, token, cookieName);
         }
         return send(res, 200, await ownDashboard(data, participantId, token, req));
       }

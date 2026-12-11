@@ -70,12 +70,13 @@ const iphoneReminder = createIphoneReminder({
   api, refresh: () => refreshRecipient({ force: true })
 });
 
-async function api(url, method = 'GET', body) {
+async function api(url, method = 'GET', body, extraHeaders) {
   const response = await fetch('/api' + url, {
     method,
     cache: url === '/participants' ? 'default' : 'no-store',
     headers: url === '/participants' ? undefined : {
       'X-Gift-Delivery': 'compact-v1',
+      ...extraHeaders,
       ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) })
@@ -380,6 +381,7 @@ function showStep(step) {
   dashboardView.dataset.step = step;
   wishesView.hidden = step !== 'wishes';
   drawView.hidden = step !== 'draw';
+  syncRecipientTimer();
   window.scrollTo(0, 0);
   $(step === 'draw' ? '#draw-heading' : '#wish-heading').focus({ preventScroll: true });
 }
@@ -637,6 +639,7 @@ function showResult({ celebrate = false } = {}) {
     recipientOptionIndex = 0;
   }
   renderRecipientOption();
+  syncRecipientTimer();
 }
 
 let recipientDeckOwner;
@@ -881,28 +884,60 @@ revealButton.addEventListener('click', async () => {
   }
 });
 
-const recipientPollMs = 5 * 60_000;
+const recipientPollMs = 15 * 60_000;
 let refreshInFlight = false;
-let lastRecipientRefresh = 0;
+let lastRecipientRefresh = -Infinity;
+let recipientTimer;
+let queuedReadySignal = false;
+
+function syncRecipientTimer() {
+  clearTimeout(recipientTimer);
+  recipientTimer = undefined;
+  if (!document.hidden && !drawView.hidden && dashboard?.recipient && !dashboard.recipient.wishes.length) {
+    recipientTimer = setTimeout(() => {
+      recipientTimer = undefined;
+      void refreshRecipient();
+    }, recipientPollMs);
+  }
+}
+
 async function refreshRecipient({ force = false, resume = false } = {}) {
   const current = dashboard;
-  if (busy || refreshInFlight || document.hidden || !current?.recipient ||
-      (!force && drawView.hidden) || (!force && !resume && current.recipient.wishes.length)) return;
-  const now = Date.now();
-  if (!force && now - lastRecipientRefresh < (resume ? 15_000 : recipientPollMs)) return;
+  if (busy || document.hidden || !current?.recipient || (!force && drawView.hidden)) {
+    if (!recipientTimer) syncRecipientTimer();
+    return;
+  }
+  if (refreshInFlight) {
+    if (force) queuedReadySignal = true;
+    return;
+  }
+  const now = performance.now();
+  if (!force && now - lastRecipientRefresh < (resume ? 15_000 : recipientPollMs - 250)) {
+    if (!recipientTimer) syncRecipientTimer();
+    return;
+  }
   lastRecipientRefresh = now;
   refreshInFlight = true;
   try {
     const query = new URLSearchParams({ view: 'recipient' });
     if (current.revision) query.set('rev', current.revision);
-    const latest = await api('/dashboard?' + query);
-    if (dashboard !== current || busy || latest.unchanged || latest.recipient?.id !== current.recipient.id) return;
-    dashboard = { ...current, recipient: latest.recipient, revision: latest.revision };
-    showResult();
+    const headers = current.validator ? { 'X-Gift-Validator': current.validator } : undefined;
+    const latest = await api('/dashboard?' + query, 'GET', undefined, headers);
+    if (dashboard !== current || busy) return;
+    if (latest.unchanged) {
+      if (latest.validator) dashboard = { ...current, validator: latest.validator };
+    } else if (latest.recipient?.id === current.recipient.id) {
+      dashboard = { ...current, recipient: latest.recipient, revision: latest.revision, validator: latest.validator };
+      showResult();
+    }
   } catch {
-    // A later refresh retries transient failures.
+    // Returning to the app or the next pending check can retry.
   } finally {
     refreshInFlight = false;
+    syncRecipientTimer();
+    const retryReady = queuedReadySignal && !force && dashboard?.recipient?.wishes.length === 0;
+    queuedReadySignal = false;
+    if (retryReady) void refreshRecipient({ force: true });
   }
 }
 
@@ -919,8 +954,10 @@ async function start() {
     }
     checkingSession = false;
     confirmParticipant.disabled = Boolean(dashboard) || selectedParticipant < 0;
-    window.setInterval(refreshRecipient, recipientPollMs);
-    document.addEventListener('visibilitychange', () => refreshRecipient({ resume: true }));
+    document.addEventListener('visibilitychange', () => {
+      syncRecipientTimer();
+      if (!document.hidden) void refreshRecipient({ resume: true });
+    });
   } catch (error) {
     announce(error.message);
   }
