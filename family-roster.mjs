@@ -98,14 +98,18 @@ export function createFamilyRoster({
   }
   async function portrait(req, res) {
     if (!enabled || req.method !== 'GET') return json(res, 404, { error: 'No encontrado.' });
-    const id = new URL(req.url, 'https://regalonavidad-one.vercel.app').searchParams.get('id');
+    const query = new URL(req.url, 'https://regalonavidad-one.vercel.app').searchParams;
+    const id = query.get('id');
+    const versioned = query.get('v') === 'family-2026-1';
     if (!id || !slug.test(id) || !(await roster())?.some((p) => p.id === id)) {
       return json(res, 404, { error: 'No encontrado.' });
     }
     const result = await blob.get(portraitPath(id), { access: 'private', useCache: false });
     if (!result || result.statusCode !== 200 || !result.stream) return json(res, 404, { error: 'No encontrado.' });
     res.writeHead(200, {
-      'content-type': 'image/webp', 'cache-control': 'public, max-age=3600',
+      'content-type': 'image/webp',
+      'cache-control': versioned ? 'public, max-age=604800, immutable' : 'public, max-age=3600',
+      'vercel-cdn-cache-control': 'public, s-maxage=86400',
       'x-content-type-options': 'nosniff'
     });
     await new Promise((ok, fail) => {

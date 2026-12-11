@@ -9,7 +9,7 @@ const PORTRAIT_GRACE_MS = 1400;
 
 export function portraitSource({ id, portraitUrl }) {
   if (!/^[a-z0-9-]{1,50}$/.test(id)) return null;
-  return portraitUrl === '/api/family-portrait?id=' + id ? portraitUrl : `/avatars/${id}.svg`;
+  return portraitUrl === '/api/family-portrait?id=' + id ? portraitUrl + '&v=family-2026-1' : `/avatars/${id}.svg`;
 }
 
 function position(index) {

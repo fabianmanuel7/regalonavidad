@@ -73,11 +73,12 @@ const iphoneReminder = createIphoneReminder({
 async function api(url, method = 'GET', body) {
   const response = await fetch('/api' + url, {
     method,
-    cache: 'no-store',
-    ...(body === undefined ? {} : {
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body)
-    })
+    cache: url === '/participants' ? 'default' : 'no-store',
+    headers: url === '/participants' ? undefined : {
+      'X-Gift-Delivery': 'compact-v1',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) })
   });
   const data = await response.json();
   if (!response.ok) {
@@ -678,6 +679,27 @@ const recipientDeck = mountGiftOptionsDeck($('#recipient-options-deck'), {
   }
 });
 
+const recipientAudioLabel = $('#recipient-audio-note .recipient-audio-pill');
+const recipientAudioStart = document.createElement('button');
+recipientAudioStart.type = 'button';
+recipientAudioStart.className = 'recipient-audio-pill';
+recipientAudioStart.textContent = '▶ Escuchar nota de voz';
+recipientAudioStart.hidden = true;
+recipientAudioLabel.after(recipientAudioStart);
+let recipientNoteSource = null;
+let recipientNoteOwner = '';
+
+recipientAudioStart.addEventListener('click', () => {
+  if (!recipientNoteSource || recipientAudioStart.hidden) return;
+  const player = $('#recipient-audio-player');
+  syncNote(player, recipientNoteOwner, recipientNoteSource);
+  recipientAudioStart.hidden = true;
+  recipientAudioLabel.hidden = false;
+  player.hidden = false;
+  player.focus();
+  player.play().catch(() => {});
+});
+
 function renderRecipientOption() {
   const recipient = dashboard?.recipient;
   const options = recipient?.wishes ?? [];
@@ -693,7 +715,17 @@ function renderRecipientOption() {
   recipientOptionIndex = Math.min(recipientOptionIndex, Math.max(0, options.length - 1));
   const wish = options[recipientOptionIndex];
   note.hidden = !wish?.audio;
-  syncNote(audio, wish ? recipient.id + ':' + wish.id : '', wish?.audio || null);
+  const owner = wish ? recipient.id + ':' + wish.id : '';
+  const source = wish?.audio || null;
+  if (owner !== recipientNoteOwner || source !== recipientNoteSource) {
+    recipientNoteOwner = owner;
+    recipientNoteSource = source;
+    const onDemand = source?.startsWith('/api/dashboard?view=media&') ?? false;
+    syncNote(audio, owner, onDemand ? null : source);
+    recipientAudioStart.hidden = !onDemand;
+    recipientAudioLabel.hidden = onDemand;
+    audio.hidden = onDemand;
+  }
   recipientDeck.render({
     options: options.map(({ photos, audio }, index) => ({ id: String(index), previewUrl: photos[0], hasAudio: Boolean(audio) })),
     activeId: String(recipientOptionIndex),
@@ -726,6 +758,7 @@ function renderRecipientOption() {
   for (const [index, photo] of wish.photos.slice(1).entries()) {
     const alt = 'Foto ' + (index + 2) + ' de la opción ' + (recipientOptionIndex + 1);
     const image = document.createElement('img');
+    image.loading = 'lazy';
     image.src = photo;
     image.alt = alt;
     const control = document.createElement('button');
@@ -848,18 +881,28 @@ revealButton.addEventListener('click', async () => {
   }
 });
 
-async function refreshRecipient({ force = false } = {}) {
+const recipientPollMs = 5 * 60_000;
+let refreshInFlight = false;
+let lastRecipientRefresh = 0;
+async function refreshRecipient({ force = false, resume = false } = {}) {
   const current = dashboard;
-  if (busy || !current?.recipient || (!force && document.hidden)) return;
+  if (busy || refreshInFlight || document.hidden || !current?.recipient ||
+      (!force && drawView.hidden) || (!force && !resume && current.recipient.wishes.length)) return;
+  const now = Date.now();
+  if (!force && now - lastRecipientRefresh < (resume ? 15_000 : recipientPollMs)) return;
+  lastRecipientRefresh = now;
+  refreshInFlight = true;
   try {
-    const latest = await api('/dashboard');
-    if (dashboard !== current || busy || latest.participant.id !== current.participant.id) return;
-    if (JSON.stringify(current.recipient.wishes) !== JSON.stringify(latest.recipient.wishes)) {
-      dashboard = latest;
-      showResult();
-    }
+    const query = new URLSearchParams({ view: 'recipient' });
+    if (current.revision) query.set('rev', current.revision);
+    const latest = await api('/dashboard?' + query);
+    if (dashboard !== current || busy || latest.unchanged || latest.recipient?.id !== current.recipient.id) return;
+    dashboard = { ...current, recipient: latest.recipient, revision: latest.revision };
+    showResult();
   } catch {
     // A later refresh retries transient failures.
+  } finally {
+    refreshInFlight = false;
   }
 }
 
@@ -876,8 +919,8 @@ async function start() {
     }
     checkingSession = false;
     confirmParticipant.disabled = Boolean(dashboard) || selectedParticipant < 0;
-    window.setInterval(refreshRecipient, 35_000);
-    document.addEventListener('visibilitychange', refreshRecipient);
+    window.setInterval(refreshRecipient, recipientPollMs);
+    document.addEventListener('visibilitychange', () => refreshRecipient({ resume: true }));
   } catch (error) {
     announce(error.message);
   }

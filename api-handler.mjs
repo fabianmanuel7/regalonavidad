@@ -156,6 +156,71 @@ function recipientWish({ canvas, ...wish }) {
   return { ...wish, isCanvas: true, canvasText };
 }
 
+const WISH_MEDIA = /^data:(image|audio)\/([\w.+-]+);base64,([A-Za-z0-9+/=\r\n]+)$/;
+const INLINE_IMAGE_TYPES = new Set(['jpeg', 'png', 'webp', 'gif', 'avif', 'bmp', 'x-icon']);
+function mediaParts(value, type) {
+  const match = typeof value === 'string' && WISH_MEDIA.exec(value);
+  return match && match[1] === type && (type !== 'image' || INLINE_IMAGE_TYPES.has(match[2])) ? match : null;
+}
+
+async function compactRecipient(store, participants, giver, query, req, res) {
+  const id = await store.recipientOf(giver);
+  if (!id) return query.get('view') === 'media'
+    ? send(res, 404, { error: 'Archivo no disponible.' }) : send(res, 200, { recipient: null });
+  const person = participants.find(person => person.id === id);
+  if (!person) return send(res, 200, { recipient: null });
+  const wishes = ensureWishIds(await store.readWishes(id)).map(recipientWish);
+  const revision = recipientRevision(id, wishes);
+  if (query.get('view') === 'media') {
+    const option = query.get('option') || '';
+    const slot = query.get('slot') || '';
+    const wish = /^\d$/.test(option) && wishes[Number(option)];
+    const audio = slot === 'audio';
+    const media = wish && (audio ? wish.audio : /^\d$/.test(slot) && wish.photos[Number(slot)]);
+    const parts = revision === query.get('rev') && mediaParts(media, audio ? 'audio' : 'image');
+    if (!parts) return send(res, 404, { error: 'Archivo no disponible.' });
+    const buffer = Buffer.from(parts[3], 'base64');
+    const headers = {
+      'content-type': parts[1] + '/' + parts[2],
+      'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff',
+      'cross-origin-resource-policy': 'same-origin', 'content-security-policy': "default-src 'none'; sandbox",
+      'accept-ranges': 'bytes',
+    };
+    const range = typeof req.headers.range === 'string' && /^bytes=(\d*)-(\d*)$/.exec(req.headers.range);
+    if (range) {
+      const start = range[1] ? Number(range[1]) : Math.max(0, buffer.length - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), buffer.length - 1) : buffer.length - 1;
+      if (end < start || !Number.isSafeInteger(start) || !Number.isSafeInteger(end)) {
+        res.writeHead(416, { ...headers, 'content-range': `bytes */${buffer.length}` });
+        return res.end();
+      }
+      const data = buffer.subarray(start, end + 1);
+      res.writeHead(206, { ...headers, 'content-range': `bytes ${start}-${end}/${buffer.length}`, 'content-length': data.length });
+      return res.end(data);
+    }
+    res.writeHead(200, { ...headers, 'content-length': buffer.length });
+    return res.end(buffer);
+  }
+  if (query.get('rev') === revision) return send(res, 200, { unchanged: true, revision });
+  return send(res, 200, {
+    revision,
+    recipient: { ...person, wishes: compactWishes(wishes, revision) },
+  });
+}
+
+function recipientRevision(id, wishes) {
+  return createHash('sha256').update(id + ':' + JSON.stringify(wishes)).digest('hex');
+}
+function compactWishes(wishes, revision) {
+  const url = (option, slot) => `/api/dashboard?view=media&rev=${revision}&option=${option}&slot=${slot}`;
+  return wishes.map((wish, index) => ({
+    ...wish,
+    // Inline deck thumbnails to avoid one Blob read per visible card.
+    photos: wish.photos.map((src, slot) => slot && mediaParts(src, 'image') ? url(index, slot) : src),
+    audio: mediaParts(wish.audio, 'audio') ? url(index, 'audio') : wish.audio,
+  }));
+}
+
 async function dashboard(store, participants, participantId, known = {}) {
   const participant = participants.find(p => p.id === participantId);
   const [wishes, recipientId] = await Promise.all([
@@ -180,14 +245,22 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
   const cookieOptions = `Path=/; HttpOnly; SameSite=Lax${secureCookies ? '; Secure' : ''}`;
   const dataForRequest = store.forRequest ?? (() => createStateAccess(store));
   // Scope local backups to this browser session and edition without exposing its cookie.
-  async function ownDashboard(data, participantId, token, known) {
+  async function ownDashboard(data, participantId, token, req, known) {
     const result = await dashboard(data, participants, participantId, known);
+    if (result.recipient && req.headers['x-gift-delivery'] === 'compact-v1') {
+      const revision = recipientRevision(result.recipient.id, result.recipient.wishes);
+      result.recipient.wishes = compactWishes(result.recipient.wishes, revision);
+      result.revision = revision;
+    }
     return { ...result, draftScope: createHash('sha256').update(cookieName + ':' + token).digest('hex') };
   }
   return async function handleApi(req, res, pathname) {
     try {
       if (req.method === 'GET' && pathname === '/api/participants') {
-        return send(res, 200, { participants });
+        return send(res, 200, { participants }, {
+          'cache-control': 'public, max-age=300',
+          'vercel-cdn-cache-control': 'public, s-maxage=900',
+        });
       }
 
       const data = dataForRequest();
@@ -200,7 +273,7 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
         const previousToken = parseCookies(req)[cookieName];
         if (deviceNotice) {
           const knownHere = previousToken && await data.readSession(previousToken) === participantId;
-          if (knownHere) return send(res, 200, await ownDashboard(data, participantId, previousToken));
+          if (knownHere) return send(res, 200, await ownDashboard(data, participantId, previousToken, req));
           const firstChoice = await data.claimName(participantId);
           if (!firstChoice && body?.acknowledgeDeviceNotice !== true) {
             return send(res, 409, { code: 'DEVICE_NOTICE', error: 'Este nombre ya fue elegido en otro dispositivo.' });
@@ -208,7 +281,7 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
         }
         const token = randomBytes(32).toString('hex');
         await data.startSession(token, participantId, previousToken);
-        return send(res, 200, await ownDashboard(data, participantId, token), {
+        return send(res, 200, await ownDashboard(data, participantId, token, req), {
           'set-cookie': `${cookieName}=${token}; ${cookieOptions}; Max-Age=2592000`
         });
       }
@@ -221,7 +294,11 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
 
       if (req.method === 'GET' && pathname === '/api/dashboard') {
         const participantId = await participantForSession(data, participants, token);
-        return send(res, 200, await ownDashboard(data, participantId, token));
+        const query = new URL(req.url ?? pathname, 'http://localhost').searchParams;
+        if (['recipient', 'media'].includes(query.get('view'))) {
+          return await compactRecipient(data, participants, participantId, query, req, res);
+        }
+        return send(res, 200, await ownDashboard(data, participantId, token, req));
       }
 
       if (pathname === '/api/iphone-reminder' && ['GET', 'POST'].includes(req.method)) {
@@ -285,13 +362,13 @@ export function createApi(store, { secureCookies = false, giftAlerts, defer = ()
             console.error('No se pudo enviar un aviso de pedido:', error.name);
           }));
         }
-        return send(res, 200, await ownDashboard(data, participantId, token, { wishes }));
+        return send(res, 200, await ownDashboard(data, participantId, token, req, { wishes }));
       }
 
       if (req.method === 'POST' && pathname === '/api/reveal') {
         const participantId = await participantForSession(data, participants, token);
         const recipientId = await data.reveal(participantId, drawAssignments ?? (() => makeAssignments(participants)));
-        return send(res, 200, await ownDashboard(data, participantId, token, { recipientId }));
+        return send(res, 200, await ownDashboard(data, participantId, token, req, { recipientId }));
       }
 
       return send(res, 404, { error: 'No encontramos esa página.' });

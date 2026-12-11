@@ -14,6 +14,7 @@ export function createBlobStore(pathname, blob = { get, list, put }, participant
   const claimsReadyPath = `${prefix}/name-claims-seeded.json`;
   const claimPath = (id) => `${prefix}/name-claims/${id}.json`;
   let initialization;
+  let immutableAssignments;
   const wishPath = (id) => `${prefix}/wishes/${id}.json`;
   const revealPath = (id) => `${prefix}/revealed/${id}.json`;
   const sessionPath = (token) => `${prefix}/sessions/${createHash('sha256').update(token).digest('hex')}.json`;
@@ -121,8 +122,11 @@ export function createBlobStore(pathname, blob = { get, list, put }, participant
     }
 
     async function readAssignments() {
+      if (immutableAssignments) return immutableAssignments;
       const current = await readJson(drawPath);
-      if (current) return current.assignments;
+      // Only memoize the confirmed, create-only draw for this exact round.
+      // Never retain a miss or cache editable wishes, sessions or reveal flags.
+      if (current?.assignments) return immutableAssignments = current.assignments;
       return (await legacy()).assignments;
     }
 
@@ -134,14 +138,14 @@ export function createBlobStore(pathname, blob = { get, list, put }, participant
         // This name is create-only in every instance. The upload itself picks
         // the only winner; no caller ever overwrites it with its own proposal.
         await writeJson(drawPath, { assignments: proposed }, false);
-        return proposed;
+        return immutableAssignments = proposed;
       } catch (error) {
         // The SDK may report a duplicate as a generic BlobError. A successful
         // read of the canonical name is the only acceptable competing winner.
         for (const wait of DRAW_READ_DELAYS) {
           if (wait) await setTimeout(wait);
           const winner = await readJson(drawPath);
-          if (winner?.assignments) return winner.assignments;
+          if (winner?.assignments) return immutableAssignments = winner.assignments;
         }
         throw error;
       }

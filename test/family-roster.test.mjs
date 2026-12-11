@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign } from 'node:crypto';
 import test from 'node:test';
+import { Writable } from 'node:stream';
 import { createFamilyRoster } from '../family-roster.mjs';
 
 test('family import verifies signature, publishes all portraits then the immutable manifest', async () => {
@@ -32,6 +33,15 @@ test('family import verifies signature, publishes all portraits then the immutab
   assert.equal(files.size, 22);
   assert.match(Array.from(files.keys()).at(-1), /\/roster.json$/);
   assert.deepEqual((await family.roster())[0], { id: 'persona-0', name: 'Persona A', portraitUrl: '/api/family-portrait?id=persona-0' });
+  const portrait = new Writable({ write(chunk, _encoding, cb) { chunks.push(chunk); cb(); } });
+  const chunks = [];
+  let head;
+  portrait.writeHead = (status, headers) => { head = { status, headers }; };
+  await family.portrait({ method: 'GET', url: '/api/family-portrait?id=persona-0&v=family-2026-1' }, portrait);
+  assert.equal(head.status, 200);
+  assert.match(head.headers['cache-control'], /immutable/);
+  assert.match(head.headers['vercel-cdn-cache-control'], /s-maxage/);
+  assert.deepEqual(Buffer.concat(chunks), fake);
   assert.equal((await reply(family.install, request)).code, 409);
   assert.equal((await reply(createFamilyRoster({ enabled: false, blob, key: publicKey }).install, request)).code, 404);
 });

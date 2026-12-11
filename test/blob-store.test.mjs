@@ -60,10 +60,10 @@ function mockBlob(legacy) {
   };
 }
 
-async function apiHarness(t, blob, options = {}) {
+async function apiHarness(t, blob, options = {}, instances = IDS.length) {
   // Separate application instances share a Blob service, with no shared
   // in-process queue or cache to accidentally serialize the race.
-  const handlers = IDS.map(() => createApi(createBlobStore(stateKey, blob), { secureCookies: true, ...options }));
+  const handlers = Array.from({ length: instances }, () => createApi(createBlobStore(stateKey, blob), { secureCookies: true, ...options }));
   let count = 0;
   const server = http.createServer((req, res) => handlers[count++ % handlers.length](req, res, new URL(req.url, 'http://localhost').pathname));
   server.listen(0, '127.0.0.1');
@@ -76,7 +76,7 @@ async function apiHarness(t, blob, options = {}) {
   async function request(method, path, body, cookie, extraHeaders = {}) {
     const headers = { ...(cookie ? { cookie } : {}), ...(body === undefined ? {} : { 'content-type': 'application/json' }), ...extraHeaders };
     const res = await fetch(baseUrl + path, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-    return { status: res.status, cookie: res.headers.get('set-cookie')?.split(';', 1)[0], data: await res.json() };
+    return { res, status: res.status, cookie: res.headers.get('set-cookie')?.split(';', 1)[0], data: await res.json() };
   }
 
   async function login(participantId, previousCookie) {
@@ -86,7 +86,10 @@ async function apiHarness(t, blob, options = {}) {
     return result.cookie;
   }
 
-  return { request, login };
+  const rawRequest = (method, path, cookie, extraHeaders = {}) => fetch(baseUrl + path, {
+    method, headers: { ...(cookie ? { cookie } : {}), ...extraHeaders }
+  });
+  return { request, login, rawRequest };
 }
 
 test('eight simultaneous saves and reveals share one assignment without losing anyone’s options', async (t) => {
@@ -309,4 +312,69 @@ test('iPhone reminder queues only the person to contact after the matched wish i
   assert.equal((await request('POST', '/api/iphone-reminders', {edition:'stale',ids:['ana']},undefined,monitor)).status,409);
   assert.deepEqual((await request('POST', '/api/iphone-reminders', {edition:due.edition,ids:['ana']},undefined,monitor)).data,{acknowledged:1});
   assert.deepEqual((await request('GET', '/api/iphone-reminders', undefined, undefined, monitor)).data.people, []);
+});
+
+test('compact refresh avoids loading own wish; lazy media remains private and backward compatible', async (t) => {
+  const blob = mockBlob();
+  const reads = [];
+  const previousGet = blob.get;
+  blob.get = async (name, opts) => {
+    reads.push(name);
+    return previousGet(name, opts);
+  };
+  const { login, request, rawRequest } = await apiHarness(t, blob, {
+    drawAssignments: () => Object.fromEntries(IDS.map((id, index) => [id, IDS[(index + 1) % IDS.length]]))
+  }, 1);
+  const participants = await request('GET', '/api/participants');
+  assert.match(participants.res.headers.get('cache-control'), /^public/);
+  assert.match(participants.res.headers.get('vercel-cdn-cache-control'), /s-maxage/);
+  assert.equal(participants.res.headers.get('set-cookie'), null);
+  const giver = await login(IDS[0]);
+  const recipient = await login(IDS[1]);
+  const other = await login(IDS[2]);
+  const firstPhoto = 'data:image/webp;base64,YWJjZA==';
+  const secondPhoto = 'data:image/webp;base64,ZWZnaA==';
+  const note = 'data:audio/webm;base64,aWprbA==';
+  const personal = await request('PUT', '/api/wishes', { wishes: [{ text: 'Personal' }] }, giver);
+  assert.equal(personal.res.status, 200);
+  const options = [{ text: 'Delivered', photos: [firstPhoto, secondPhoto], audio: note }];
+  assert.equal((await request('PUT', '/api/wishes', { wishes: options }, recipient)).res.status, 200);
+  assert.deepEqual((await request('GET', '/api/dashboard?view=recipient', undefined, giver)).data, { recipient: null });
+  const compact = await request('POST', '/api/reveal', undefined, giver, { 'X-Gift-Delivery': 'compact-v1' });
+  assert.equal(compact.res.status, 200);
+  const [wish] = compact.data.recipient.wishes;
+  assert.equal(wish.photos[0], firstPhoto);
+  assert.match(wish.photos[1], /^\/api\/dashboard\?view=media/);
+  assert.match(wish.audio, /^\/api\/dashboard\?view=media/);
+  assert.equal(compact.data.wishes[0].text, 'Personal');
+  const legacy = await request('GET', '/api/dashboard', undefined, giver);
+  assert.equal(legacy.data.recipient.wishes[0].audio, note);
+  assert.deepEqual(legacy.data.recipient.wishes[0].photos, [firstPhoto, secondPhoto]);
+  reads.length = 0;
+  const before = blob.writes.length;
+  const refresh = await request('GET', '/api/dashboard?view=recipient&rev=' + compact.data.revision, undefined, giver);
+  assert.equal(refresh.res.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(refresh.data, { unchanged: true, revision: compact.data.revision });
+  assert.equal(reads.length, 3);
+  assert.equal(reads.some(key => key === drawKey), false);
+  assert.equal(reads.some(key => key.endsWith('/wishes/' + IDS[0] + '.json')), false);
+  const media = await rawRequest('GET', wish.audio, giver, { range: 'bytes=1-2' });
+  assert.equal(media.status, 206);
+  assert.equal(media.headers.get('content-range'), 'bytes 1-2/4');
+  assert.match(media.headers.get('cache-control'), /no-store/);
+  assert.equal(await media.text(), 'jk');
+  assert.equal(await (await rawRequest('GET', wish.photos[1], giver)).text(), 'efgh');
+  assert.equal((await rawRequest('GET', wish.audio)).status, 401);
+  assert.equal((await rawRequest('GET', wish.audio, other)).status, 404);
+  assert.equal(blob.writes.length, before);
+  await request('PUT', '/api/wishes', { wishes: [{ text: 'Unrelated wish' }] }, other);
+  await request('POST', '/api/reveal', undefined, other);
+  assert.equal((await rawRequest('GET', wish.audio, other)).status, 404);
+  await request('PUT', '/api/wishes', { wishes: [{ ...options[0], text: 'Edited' }] }, recipient);
+  const changed = await request('GET', '/api/dashboard?view=recipient&rev=' + compact.data.revision, undefined, giver);
+  assert.notEqual(changed.data.revision, compact.data.revision);
+  assert.equal(changed.data.recipient.wishes[0].text, 'Edited');
+  assert.equal((await rawRequest('GET', wish.audio, giver)).status, 404);
+  await request('DELETE', '/api/session', undefined, giver);
+  assert.equal((await rawRequest('GET', changed.data.recipient.wishes[0].audio, giver)).status, 401);
 });
