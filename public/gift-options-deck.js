@@ -89,7 +89,8 @@ export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove, onO
       rail.style.setProperty('--fan-count', String(options.length));
       rail.style.setProperty('--fan-reserved', (14 + 26 * gaps) + 'px');
       stage.classList.toggle('has-product', options.some(option => option.detail));
-      stage.classList.toggle('compact-product', options.every(option => option.detail && !option.previewUrl));
+      const active = options[activeIndex];
+      stage.classList.toggle('compact-product', Boolean(active?.detail && !active.previewUrl));
       options.forEach((option, index) => {
         const old = cards.get(option.id);
         if (old && Boolean(option.detail) !== (old.outer !== old.button)) {
@@ -115,6 +116,7 @@ export function mountGiftOptionsDeck(container, { onSelect, onAdd, onRemove, onO
         card.zoom.hidden = !canZoom;
         card.number.textContent = String(index + 1);
         card.outer.toggleAttribute('data-store', Boolean(option.store));
+        card.outer.toggleAttribute('data-no-photo', Boolean(option.store && !option.previewUrl));
         if (option.detail) {
           card.outer.querySelector('.product-link')?.remove();
           option.detail.inert = offset !== 0;

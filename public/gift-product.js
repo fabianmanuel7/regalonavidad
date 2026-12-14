@@ -1,20 +1,18 @@
 import { splitGiftDescription } from './gift-links.js';
+import { lookupProduct } from './product-catalog.js';
 
-// Public product references, never wishes or participant IDs. No external lookups.
-const amazon = new Map([
-  ['B0DMNDCNNJ', {
-    title: 'JOREST · Juego de 59 destornilladores de precisión con puntas Torx',
-    photo: '/products/jorest-59.png',
-    rating: '★ 4,7 · 4,5 mil valoraciones',
-    price: 'COP 45.331,20'
-  }]
+const stores = new Map([
+  ['hm.com', 'H&M'], ['co.hm.com', 'H&M'], ['amazon.com', 'Amazon'],
+  ['amzn.to', 'Amazon'], ['a.co', 'Amazon'], ['mercadolibre.com.co', 'Mercado Libre'], ['meli.la', 'Mercado Libre'],
+  ['articulo.mercadolibre.com.co', 'Mercado Libre'], ['falabella.com.co', 'Falabella'],
+  ['aliexpress.com', 'AliExpress'], ['es.aliexpress.com', 'AliExpress']
 ]);
 
 function pageLabel(path) {
   for (const part of path.split('/').reverse()) {
     let slug;
     try { slug = decodeURIComponent(part); } catch { continue; }
-    const words = slug.replace(/\.(?:html?|aspx?|php)$/i, '').replace(/[-_+]+/g, ' ').trim();
+    const words = slug.replace(/^(?:mco|mla)-?\d+-/i, '').replace(/-\d{7,}(?=\.|$)/, '').replace(/\.(?:html?|aspx?|php)$/i, '').replace(/[-_+]+/g, ' ').trim();
     if (words.length > 120 || !/^[\p{L}\p{N} .()]+$/u.test(words) || !/\p{L}{2,} \p{L}/u.test(words)) continue;
     return words[0].toUpperCase() + words.slice(1);
   }
@@ -25,15 +23,22 @@ export function linkedGift(wish) {
   if (!wish || wish.photos?.length) return;
   const parts = splitGiftDescription(wish.text?.trim() || '');
   const links = parts.filter(part => part.href);
-  if (links.length !== 1) return;
-  const href = links[0].href;
-  const url = new URL(href);
-  const host = url.hostname.replace(/^www\./, '');
-  const asin = host === 'amazon.com' && !url.port &&
-    url.pathname.match(/^\/(?:[^/]+\/)?(?:dp|gp\/product|gp\/aw\/d)\/([A-Z0-9]{10})(?:\/|$)/i)?.[1];
-  const product = (asin && amazon.get(asin.toUpperCase())) || { title: pageLabel(url.pathname) };
-  const note = parts.filter(part => !part.href).map(part => part.text).join('').trim();
-  return { href, host, product, note };
+  if (!links.length) return;
+  // Prefer a known product among multiple links. All remain clickable in the original note.
+  let first;
+  for (const { href } of links) {
+    const url = new URL(href);
+    const host = url.hostname.replace(/^www\./, '');
+    const store = stores.get(host) || host;
+    const product = lookupProduct(url);
+    if (product) return { href, host, store, product };
+    if (!first) {
+      const ref = host === 'co.hm.com' && url.pathname.match(/^\/(\d{10}(?:-\d+)?)\/p\/?$/)?.[1];
+      const title = ref ? 'Artículo ' + ref : pageLabel(url.pathname);
+      first = { href, host, store, product: { title } };
+    }
+  }
+  return first;
 }
 
 export function productCard({ href, host, product }) {
@@ -52,7 +57,7 @@ export function productCard({ href, host, product }) {
   field('strong', product.title);
   field('span', product.rating);
   field('b', product.price);
-  field('em', product.price && 'Precio y valoración de referencia');
+  field('em', product.price && (product.rating ? 'Precio y valoración de referencia' : 'Precio de referencia'));
   field('i', product.photo ? 'Ver en la tienda' : 'Abrir enlace');
   return link;
 }

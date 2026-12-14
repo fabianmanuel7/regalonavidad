@@ -736,7 +736,7 @@ function renderRecipientOption() {
     options: options.map((item, index) => {
       const link = linkedGift(item);
       return { id: String(index), previewUrl: item.photos[0] || link?.product.photo, hasAudio: Boolean(item.audio),
-        store: link?.host, detail: link && productCard(link) };
+        store: link?.store, detail: link && productCard(link) };
     }),
     activeId: String(recipientOptionIndex),
     readOnly: true
@@ -780,15 +780,14 @@ function renderRecipientOption() {
     item.append(control);
   }
   const link = linkedGift(wish);
-  const noteText = link ? link.note : wish.text;
-  if (noteText) {
+  if (wish.text) {
     const box = document.createElement('div');
     box.className = 'wish-description';
     const label = document.createElement('p');
     label.className = 'wish-description-label';
     label.textContent = link ? 'Nota de ' + recipient.name : 'Texto y enlaces';
     const content = document.createElement('p');
-    renderGiftDescription(content, noteText);
+    renderGiftDescription(content, wish.text);
     box.append(label, content);
     item.append(box);
   }

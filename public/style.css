@@ -561,11 +561,19 @@ button.recipient-audio-pill { border: 0; cursor: pointer; }
 
 #recipient-options-deck [data-store] { background: #fff; }
 [data-store] .gift-deck-placeholder { overflow-wrap: anywhere; max-width:100%; color:#154638; font-weight:700; }
-[data-store] .gift-deck-placeholder::before { content:'↗'; display:block; margin:auto auto 10px; font: 35px/1.5 sans-serif; border-radius:50%; width:54px; background:#f6eee0; }
-
+[data-no-photo] .gift-deck-placeholder {font:700 1.55rem/1.1 var(--serif); color:#fff7df; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+#recipient-options-deck [data-no-photo] .gift-deck-product-photo {
+  min-width:0; grid-template-columns:minmax(0,1fr);
+  background:radial-gradient(circle,#ffffff19 1px,transparent 1px) 0 0 / 9px 9px, #214438;
+}
+#recipient-options-deck [data-no-photo] .product-link {gap:6px;}
+#recipient-options-deck [data-no-photo] .product-link strong { -webkit-line-clamp:2; }
+#recipient-options-deck [data-no-photo] .product-link i {font-size:13px;}
+#recipient-options-deck .compact-product [data-store]:not([data-side="0"]) .product-link {display:none;}
+#recipient-options-deck .compact-product [data-store]:not([data-side="0"]) {grid-template-rows:1fr;}
 #recipient-options-deck:has([data-store]) .gift-deck-title {margin-bottom:1rem;}
 #recipient-options-deck .gift-deck-stage.has-product {height:428px; --fan-tilt-factor:1.05;}
-#recipient-options-deck .gift-deck-stage.compact-product {height:290px;}
+#recipient-options-deck .gift-deck-stage.compact-product {height:228px;}
 #recipient-options-deck .gift-deck-stage.has-product .gift-deck-rail {
   --fan-reserved-limit: min(var(--fan-reserved), 34%);
   --preview-w: clamp(0px, calc(100% - var(--fan-reserved-limit) - var(--fan-peek-room)), var(--deck-max-preview, 220px));
