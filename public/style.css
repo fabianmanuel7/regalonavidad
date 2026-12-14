@@ -558,3 +558,28 @@ button.recipient-audio-pill { border: 0; cursor: pointer; }
   background: #fffdf6; color: #213d31;
 }
 #identity-device-email:focus-visible { outline: 2px solid var(--berry); outline-offset: 2px; }
+
+#recipient-options-deck [data-store] { background: #fff; }
+[data-store] .gift-deck-placeholder { overflow-wrap: anywhere; max-width:100%; color:#154638; font-weight:700; }
+[data-store] .gift-deck-placeholder::before { content:'↗'; display:block; margin:auto auto 10px; font: 35px/1.5 sans-serif; border-radius:50%; width:54px; background:#f6eee0; }
+
+#recipient-options-deck:has([data-store]) .gift-deck-title {margin-bottom:1rem;}
+#recipient-options-deck .gift-deck-stage.has-product {height:428px; --fan-tilt-factor:1.05;}
+#recipient-options-deck .gift-deck-stage.compact-product {height:290px;}
+#recipient-options-deck .gift-deck-stage.has-product .gift-deck-rail {
+  --fan-reserved-limit: min(var(--fan-reserved), 34%);
+  --preview-w: clamp(0px, calc(100% - var(--fan-reserved-limit) - var(--fan-peek-room)), var(--deck-max-preview, 220px));
+}
+
+#recipient-options-deck [data-store] {display:grid; grid-template-rows:minmax(80px,1fr) auto; justify-items:stretch; align-items:stretch; border-radius:13px;}
+#recipient-options-deck [data-store][data-side="0"] {transform:translate(-50%,-4px) scale(1.025); border-color:#c6a699;}
+.gift-deck-product-photo[data-zoom="true"] {cursor:zoom-in;}
+.gift-deck-product-photo {overflow:hidden; position:relative; border:none; padding:0; background:white; display:grid; place-items:center; cursor:pointer;}
+.product-link { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; text-align:left; width:100%; background:#fffaf0; color:#163e31; padding:11px 14px 13px; text-decoration:none; gap:4px; line-height:1.3; overflow-wrap:anywhere; border-top:1px solid #ede4d6;}
+.product-link small { font-size:10px; font-weight:700; letter-spacing:.09em; color:#84412f; text-transform:uppercase; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.product-link strong { font-size:15px; text-wrap:pretty; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.product-link span { color:#875210; font-size:12px; }
+.product-link b { font:700 23px/1.12 var(--serif); }
+.product-link em { font:normal 11px/1.15 sans-serif; color:#5a625c; }
+.product-link i { border-radius:7px; background:#913548; color:white; font:600 14px/44px sans-serif; text-align:center; margin-top:5px; }
+#recipient-options-deck:has([data-store]) + #recipient-wishes .wish-description {margin-top:18px;}

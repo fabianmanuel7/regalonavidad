@@ -1,6 +1,7 @@
 import { openGiftCanvas, renderGiftCanvasPreview } from './gift-canvas.js';
 import { createGiftDraftBackup, giftDraftBase } from './gift-draft-backup.js';
 import { mountGiftOptionsDeck } from './gift-options-deck.js';
+import { linkedGift, productCard } from './gift-product.js';
 import { renderGiftDescription } from './gift-links.js';
 import { createGiftAlert } from './gift-alert.js';
 import { createIphoneReminder } from './iphone-reminder.js';
@@ -678,6 +679,8 @@ const recipientDeck = mountGiftOptionsDeck($('#recipient-options-deck'), {
   onSelect: selectRecipientOption,
   onOpen(id) {
     const wish = dashboard?.recipient?.wishes[Number(id)];
+    const linked = linkedGift(wish);
+    if (linked?.product.photo) return showGiftPhoto(linked.product.photo, linked.product.title || linked.host);
     if (wish?.photos[0]) showGiftPhoto(wish.photos[0], wish.canvasText || 'Imagen de la opción ' + (Number(id) + 1));
   }
 });
@@ -730,7 +733,11 @@ function renderRecipientOption() {
     audio.hidden = onDemand;
   }
   recipientDeck.render({
-    options: options.map(({ photos, audio }, index) => ({ id: String(index), previewUrl: photos[0], hasAudio: Boolean(audio) })),
+    options: options.map((item, index) => {
+      const link = linkedGift(item);
+      return { id: String(index), previewUrl: item.photos[0] || link?.product.photo, hasAudio: Boolean(item.audio),
+        store: link?.host, detail: link && productCard(link) };
+    }),
     activeId: String(recipientOptionIndex),
     readOnly: true
   });
@@ -745,7 +752,7 @@ function renderRecipientOption() {
   }
   const focused = details.contains(document.activeElement);
   details.replaceChildren();
-  if (focused) $('#recipient-options-deck .gift-deck-card[aria-pressed="true"]')?.focus({ preventScroll: true });
+  if (focused) $('#recipient-options-deck button[aria-pressed="true"]')?.focus({ preventScroll: true });
   if (!recipient) return;
   if (!wish) {
     const pending = document.createElement('p');
@@ -772,14 +779,16 @@ function renderRecipientOption() {
     control.addEventListener('click', () => showGiftPhoto(photo, alt));
     item.append(control);
   }
-  if (wish.text) {
+  const link = linkedGift(wish);
+  const noteText = link ? link.note : wish.text;
+  if (noteText) {
     const box = document.createElement('div');
     box.className = 'wish-description';
     const label = document.createElement('p');
     label.className = 'wish-description-label';
-    label.textContent = 'Texto y enlaces';
+    label.textContent = link ? 'Nota de ' + recipient.name : 'Texto y enlaces';
     const content = document.createElement('p');
-    renderGiftDescription(content, wish.text);
+    renderGiftDescription(content, noteText);
     box.append(label, content);
     item.append(box);
   }
