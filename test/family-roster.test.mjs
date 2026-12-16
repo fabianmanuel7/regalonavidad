@@ -76,3 +76,21 @@ test('the family edition draws all 21 afresh and ignores the demo cookie', async
   }
   assert.equal(new Set(winners).size, people.length);
 });
+
+test('simultaneous reads share one Blob call even when it fails, then retry', async () => {
+  let gets = 0, rejectFirst, resolveSecond;
+  const first = new Promise((_, reject) => { rejectFirst = reject; });
+  const second = new Promise(resolve => { resolveSecond = resolve; });
+  const family = createFamilyRoster({ enabled: true, blob: { get: () => ++gets === 1 ? first : second } });
+  const failed = Promise.allSettled(Array.from({ length: 21 }, () => family.roster()));
+  assert.equal(gets, 1);
+  rejectFirst(new Error('temporary error'));
+  assert.ok((await failed).every(x => x.status === 'rejected'));
+  const success = Promise.all(Array.from({ length: 21 }, () => family.roster()));
+  assert.equal(gets, 2);
+  const people = [{ id: 'example' }];
+  resolveSecond({ statusCode: 200, stream: new Response(JSON.stringify(people)).body });
+  assert.deepEqual(await success, Array.from({ length: 21 }, () => people));
+  assert.deepEqual(await family.roster(), people);
+  assert.equal(gets, 2);
+});

@@ -63,10 +63,14 @@ export function createFamilyRoster({
 } = {}) {
   let installed;
   let missedAt = 0;
+  let rosterRead;
   async function roster() {
     if (!enabled) return null;
     if (installed) return installed;
     if (Date.now() - missedAt < 2000) return null;
+    return rosterRead ??= loadRoster().finally(() => { rosterRead = undefined; });
+  }
+  async function loadRoster() {
     const result = await blob.get(rosterPath, { access: 'private', useCache: false });
     if (!result) {
       missedAt = Date.now();
@@ -82,7 +86,7 @@ export function createFamilyRoster({
     try { people = verifiedBundle(await bodyOf(req), key); }
     catch { return json(res, 403, { error: 'Carga no autorizada o formato inválido.' }); }
     missedAt = 0;
-    if (await roster()) return json(res, 409, { error: 'La familia ya está cargada.' });
+    if (installed || await loadRoster()) return json(res, 409, { error: 'La familia ya está cargada.' });
     for (let i = 0; i < people.length; i += 5) {
       await Promise.all(people.slice(i, i + 5).map(({ id, photo }) =>
         blob.put(portraitPath(id), photo, {
